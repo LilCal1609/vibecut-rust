@@ -124,6 +124,8 @@ pub struct VideoClip {
     pub blend_mode: String,
     #[serde(default = "def_none")]
     pub transition_in: String,
+    #[serde(default = "def_anim_dur")]
+    pub transition_dur: f64,
     #[serde(default = "def_none")]
     pub filter: String,
     #[serde(default = "def_filter_intensity")]
@@ -304,6 +306,8 @@ pub struct Project {
     pub audio_track: Vec<AudioClip>,
     #[serde(default)]
     pub lyrics_track: Vec<LyricCue>,
+    #[serde(default)]
+    pub markers: Vec<f64>,
 }
 
 impl Default for Project {
@@ -316,6 +320,7 @@ impl Default for Project {
             video_track: vec![],
             audio_track: vec![],
             lyrics_track: vec![],
+            markers: vec![],
         }
     }
 }
@@ -589,6 +594,40 @@ fn parse_lrc_ts(s: &str) -> Option<f64> {
         return Some(m * 60.0 + sec);
     }
     None
+}
+
+fn fmt_srt_ts(sec: f64) -> String {
+    let ms_total = (sec.max(0.0) * 1000.0).round() as u64;
+    let h = ms_total / 3_600_000;
+    let m = (ms_total % 3_600_000) / 60_000;
+    let s = (ms_total % 60_000) / 1000;
+    let ms = ms_total % 1000;
+    format!("{:02}:{:02}:{:02},{:03}", h, m, s, ms)
+}
+
+/// Export all timeline lyric cues into a standard SubRip (.srt) string sorted by start time.
+pub fn export_srt(cues: &[LyricCue]) -> String {
+    let mut sorted: Vec<&LyricCue> = cues.iter().collect();
+    sorted.sort_by(|a, b| a.start.partial_cmp(&b.start).unwrap_or(std::cmp::Ordering::Equal));
+    let mut out = String::new();
+    for (i, c) in sorted.iter().enumerate() {
+        let txt = if c.tokens.is_empty() {
+            c.label.clone()
+        } else {
+            c.tokens.iter().map(|t| t.text.as_str()).collect::<Vec<_>>().join(" ")
+        };
+        if txt.trim().is_empty() {
+            continue;
+        }
+        out.push_str(&format!(
+            "{}\n{} --> {}\n{}\n\n",
+            i + 1,
+            fmt_srt_ts(c.start),
+            fmt_srt_ts(c.start + c.duration.max(0.1)),
+            txt.trim()
+        ));
+    }
+    out
 }
 
 pub fn make_simple_cue(start: f64, duration: f64, text: &str) -> LyricCue {
@@ -981,6 +1020,37 @@ impl ProjectStore {
         Ok(nid)
     }
 
+    pub fn extract_audio_from_video(&mut self, video_id: &str) -> Result<String, String> {
+        let idx = self
+            .project
+            .video_track
+            .iter()
+            .position(|c| c.id == video_id)
+            .ok_or_else(|| format!("Không tìm thấy video {}", video_id))?;
+        let v = self.project.video_track[idx].clone();
+        self.snapshot_undo();
+        self.project.video_track[idx].muted = true;
+        self.project.video_track[idx].volume = 0.0;
+        let audio = AudioClip {
+            id: uid("a"),
+            media_id: v.media_id,
+            label: format!("{} (Âm thanh)", v.label),
+            start: v.start,
+            duration: v.duration,
+            in_point: v.in_point,
+            volume: if v.volume > 0.05 { v.volume } else { 1.0 },
+            fade_in: 0.0,
+            fade_out: 0.2,
+            audio_fx: "normal".into(),
+            layer: 0,
+        };
+        let nid = audio.id.clone();
+        self.project.audio_track.push(audio);
+        self.persist();
+        self.set_toast("Đã tách âm thanh xuống hàng A1", false);
+        Ok(nid)
+    }
+
     pub fn delete_item(&mut self, id: &str) -> bool {
         let exists = self.project.lyrics_track.iter().any(|c| c.id == id)
             || self.project.video_track.iter().any(|c| c.id == id)
@@ -1075,6 +1145,27 @@ mod tests {
         assert_eq!(store.project.lyrics_track.len(), 3);
         assert!(store.redo());
         assert_eq!(store.project.lyrics_track.len(), 2);
+
+        // Export SRT round-trip
+        let srt_out = export_srt(&store.project.lyrics_track);
+        assert!(srt_out.contains("-->"));
+        let reparsed = parse_srt_or_lrc(&srt_out);
+        assert_eq!(reparsed.len(), 2);
+
+        // Extract audio from video mutes original video and adds audio clip on A1
+        store.project.video_track.push(VideoClip {
+            id: "v_ex".into(), media_id: "m1".into(), label: "Clip".into(),
+            start: 1.0, duration: 5.0, in_point: 0.5, speed: 1.0, volume: 0.9, muted: false,
+            brightness: 0.0, contrast: 1.0, saturation: 1.0, vignette: 0.0, blur: 0.0,
+            rgb_glitch: 0.0, flip_h: false, flip_v: false, reverse: false, freeze: false,
+            blend_mode: "normal".into(), transition_in: "none".into(), transition_dur: 0.35,
+            filter: "none".into(), filter_intensity: 0.85, layer: 0, keyframes: vec![],
+        });
+        let aid = store.extract_audio_from_video("v_ex").expect("extract ok");
+        assert!(store.project.video_track[0].muted);
+        assert_eq!(store.project.audio_track.len(), 1);
+        assert_eq!(store.project.audio_track[0].id, aid);
+        assert!((store.project.audio_track[0].start - 1.0).abs() < 1e-6);
 
         let _ = fs::remove_dir_all(&tmp_dir);
     }

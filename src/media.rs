@@ -636,8 +636,42 @@ pub fn apply_video_fx_rgba_opts(
         }
     }
 
-    // Video Keyframe Transform (position X/Y, scale, rotation)
-    let kf = eval_keyframes(&clip.keyframes, rel_t);
+    // Video Keyframe + Transition-In Transform (position X/Y, scale, rotation, blur, fade, flash)
+    let mut kf = eval_keyframes(&clip.keyframes, rel_t);
+    let tr_dur = clip.transition_dur.clamp(0.1, 2.0);
+    let tr_active = clip.transition_in != "none" && rel_t >= 0.0 && rel_t < tr_dur;
+    let tr_p = if tr_active {
+        crate::model::apply_easing(rel_t / tr_dur, "ease_out")
+    } else {
+        1.0
+    };
+    let mut extra_blur = 0.0_f64;
+    let mut fade_op = 1.0_f32;
+    let mut flash_add = 0.0_f32;
+    if tr_active {
+        match clip.transition_in.as_str() {
+            "fade" => fade_op = tr_p as f32,
+            "flash" => flash_add = ((1.0 - tr_p) * 0.42 * 255.0) as f32,
+            "zoom_in" => {
+                kf.scale *= 1.38 - 0.38 * tr_p;
+                fade_op = (rel_t / (tr_dur * 0.45)).clamp(0.0, 1.0) as f32;
+            }
+            "zoom_out" => {
+                kf.scale *= 0.72 + 0.28 * tr_p;
+                fade_op = (rel_t / (tr_dur * 0.45)).clamp(0.0, 1.0) as f32;
+            }
+            "slide_left" => {
+                kf.x += (1.0 - tr_p) * (w as f64 / rs as f64) * 0.35;
+                fade_op = (rel_t / (tr_dur * 0.4)).clamp(0.0, 1.0) as f32;
+            }
+            "blur_in" => {
+                extra_blur = (1.0 - tr_p) * 14.0;
+                fade_op = (rel_t / (tr_dur * 0.5)).clamp(0.0, 1.0) as f32;
+            }
+            _ => {}
+        }
+    }
+
     if kf.x.abs() > 0.5 || kf.y.abs() > 0.5 || (kf.scale - 1.0).abs() > 0.005 || kf.rotation.abs() > 0.1 {
         let src = rgba.to_vec();
         let hw = w as f32 * 0.5;
@@ -675,8 +709,9 @@ pub fn apply_video_fx_rgba_opts(
         }
     }
 
-    if clip.blur > 0.35 {
-        let rad = (clip.blur as f32 * 0.65 * rs).round().clamp(1.0, 14.0) as usize;
+    let total_blur = clip.blur + extra_blur;
+    if total_blur > 0.35 {
+        let rad = (total_blur as f32 * 0.65 * rs).round().clamp(1.0, 14.0) as usize;
         box_blur_rgba(rgba, w, h, rad);
     }
 
@@ -713,12 +748,6 @@ pub fn apply_video_fx_rgba_opts(
     let ct = clip.contrast as f32;
     let sat = clip.saturation as f32;
     let vig = clip.vignette as f32;
-    let fade_op = if clip.transition_in == "fade" && rel_t < 0.35 { (rel_t / 0.35) as f32 } else { 1.0 };
-    let flash_add = if clip.transition_in == "flash" && rel_t < 0.14 {
-        ((1.0 - rel_t / 0.14) * 0.28 * 255.0) as f32
-    } else {
-        0.0
-    };
     let op = (kf.opacity as f32 * fade_op).clamp(0.0, 1.0);
 
     let need_color = filter_amt > 0.005
@@ -914,6 +943,76 @@ impl AudioEngine {
         }
         self.playing_clip_id = None;
     }
+
+    /// Detect musical beat/onset timestamps (in timeline seconds) from the cached 44.1kHz stereo PCM WAV.
+    pub fn detect_beats(&self, media_id: &str, clip_start: f64, in_point: f64, clip_dur: f64) -> Option<Vec<f64>> {
+        let wav_path = self.wav_paths.lock().unwrap().get(media_id).cloned()?;
+        let bytes = fs::read(&wav_path).ok()?;
+        let (off, len) = find_wav_data_chunk_bytes(&bytes)?;
+        Some(detect_beats_in_pcm(&bytes[off..off + len], 44100, in_point, clip_start, clip_dur))
+    }
+}
+
+/// Fast adaptive energy-flux beat detector on 16-bit stereo PCM (zero external dependencies).
+pub fn detect_beats_in_pcm(pcm: &[u8], sample_rate: usize, in_point: f64, clip_start: f64, clip_dur: f64) -> Vec<f64> {
+    let bytes_per_frame = 4usize; // stereo s16le
+    let start_frame = (in_point.max(0.0) * sample_rate as f64) as usize;
+    let total_frames = pcm.len() / bytes_per_frame;
+    if start_frame >= total_frames {
+        return vec![];
+    }
+    let max_frames = ((clip_dur.max(0.1) * sample_rate as f64) as usize).min(total_frames - start_frame);
+    let hop = (sample_rate / 25).max(1); // 40ms energy windows
+    let num_win = max_frames / hop;
+    if num_win < 6 {
+        return vec![];
+    }
+    let mut energies = Vec::with_capacity(num_win);
+    for wi in 0..num_win {
+        let f0 = start_frame + wi * hop;
+        let mut sum_sq = 0.0_f64;
+        let step = 4usize; // subsample 4x for speed
+        let mut cnt = 0usize;
+        let mut fi = 0usize;
+        while fi < hop {
+            let off = (f0 + fi) * bytes_per_frame;
+            if off + 4 <= pcm.len() {
+                let l = i16::from_le_bytes([pcm[off], pcm[off + 1]]) as f64 / 32768.0;
+                let r = i16::from_le_bytes([pcm[off + 2], pcm[off + 3]]) as f64 / 32768.0;
+                let m = 0.5 * (l + r);
+                sum_sq += m * m;
+                cnt += 1;
+            }
+            fi += step;
+        }
+        energies.push(if cnt > 0 { (sum_sq / cnt as f64).sqrt() } else { 0.0 });
+    }
+    // Positive onset flux (sharp rises in loudness mark drum/beat hits)
+    let mut flux = vec![0.0_f64; num_win];
+    for i in 1..num_win {
+        flux[i] = (energies[i] - energies[i - 1]).max(0.0);
+    }
+    let mut beats = Vec::new();
+    let mut last_beat_t = -10.0_f64;
+    let min_gap = 0.34_f64; // <= ~176 BPM cap to avoid double triggers
+    let win_half = 10usize; // +/- 0.4s local adaptive threshold
+    for i in 1..num_win - 1 {
+        let f = flux[i];
+        if f < 0.015 || f < flux[i - 1] || f < flux[i + 1] {
+            continue;
+        }
+        let lo = i.saturating_sub(win_half);
+        let hi = (i + win_half + 1).min(num_win);
+        let avg: f64 = flux[lo..hi].iter().sum::<f64>() / (hi - lo) as f64;
+        if f > (avg * 1.65).max(0.025) {
+            let t = clip_start + (i * hop) as f64 / sample_rate as f64;
+            if t - last_beat_t >= min_gap {
+                beats.push((t * 100.0).round() / 100.0);
+                last_beat_t = t;
+            }
+        }
+    }
+    beats
 }
 
 /// Locate the PCM `data` chunk payload (offset, length) in a RIFF/WAVE file,
@@ -1602,7 +1701,7 @@ mod tests {
             start: 0.0, duration: 5.0, in_point: 0.0, speed: 1.0, volume: 0.0, muted: true,
             brightness: 0.0, contrast: 1.0, saturation: 1.0, vignette: 0.0, blur: 0.0,
             rgb_glitch: 0.0, flip_h: false, flip_v: false, reverse: false, freeze: false,
-            blend_mode: "normal".into(), transition_in: "none".into(),
+            blend_mode: "normal".into(), transition_in: "none".into(), transition_dur: 0.35,
             filter: "none".into(), filter_intensity: 0.9, layer: 0, keyframes: vec![],
         };
         let (w, h) = (32usize, 24usize);
@@ -1635,7 +1734,7 @@ mod tests {
             start: 0.0, duration: 4.0, in_point: 1.0, speed: 1.0, volume: 1.0, muted: false,
             brightness: 0.0, contrast: 1.0, saturation: 1.0, vignette: 0.0, blur: 0.0,
             rgb_glitch: 6.0, flip_h: false, flip_v: false, reverse: true, freeze: false,
-            blend_mode: "normal".into(), transition_in: "none".into(),
+            blend_mode: "normal".into(), transition_in: "none".into(), transition_dur: 0.35,
             filter: "none".into(), filter_intensity: 0.85, layer: 0, keyframes: vec![],
         };
         assert!((video_source_time(&c, 1.0) - 4.0).abs() < 1e-6);
@@ -1667,5 +1766,35 @@ mod tests {
         let mut transformed = orig.clone();
         apply_video_fx_rgba(&mut transformed, w, h, &c, 0.5);
         assert_ne!(transformed, orig, "video keyframe transform must alter pixels");
+
+        // All 6 non-none video transitions visibly transform early frames
+        c.keyframes.clear();
+        for tr in ["fade", "flash", "zoom_in", "zoom_out", "slide_left", "blur_in"] {
+            let mut tr_clip = c.clone();
+            tr_clip.transition_in = tr.into();
+            tr_clip.transition_dur = 0.6;
+            let mut buf = orig.clone();
+            apply_video_fx_rgba(&mut buf, w, h, &tr_clip, 0.12);
+            assert_ne!(buf, orig, "transition '{}' must visibly transform frame", tr);
+        }
+
+        // Synthetic 120 BPM drum pulse (beats every 0.5s for 3s at 44100Hz stereo s16le)
+        let sr = 44100usize;
+        let total_frames = sr * 3;
+        let mut pcm = vec![0u8; total_frames * 4];
+        for beat_i in 1..6 {
+            let f0 = beat_i * (sr / 2); // 0.5s, 1.0s, 1.5s, 2.0s, 2.5s
+            for k in 0..2200 {
+                let idx = (f0 + k) * 4;
+                if idx + 4 <= pcm.len() {
+                    let s = (24000.0 * (k as f64 * 0.08).sin()) as i16;
+                    let b = s.to_le_bytes();
+                    pcm[idx] = b[0]; pcm[idx + 1] = b[1];
+                    pcm[idx + 2] = b[0]; pcm[idx + 3] = b[1];
+                }
+            }
+        }
+        let beats = detect_beats_in_pcm(&pcm, sr, 0.0, 0.0, 3.0);
+        assert!(beats.len() >= 4, "expected >=4 detected beats from 120 BPM pulse, got {:?}", beats);
     }
 }

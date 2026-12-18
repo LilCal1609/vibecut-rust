@@ -100,6 +100,7 @@ fn handle_ipc_request(
                 video_track: vec![],
                 audio_track: vec![],
                 lyrics_track: vec![],
+                markers: vec![],
             };
             st.persist();
             st.set_toast(format!("MCP: Tạo dự án {}", name), true);
@@ -274,6 +275,7 @@ fn handle_action(action: &str, payload: &Value, store: &Arc<Mutex<ProjectStore>>
                 freeze: false,
                 blend_mode: "normal".into(),
                 transition_in: payload.get("transitionIn").and_then(|v| v.as_str()).unwrap_or("none").into(),
+                transition_dur: payload.get("transitionDur").and_then(|v| v.as_f64()).unwrap_or(0.35),
                 filter: payload.get("filter").and_then(|v| v.as_str()).unwrap_or("none").into(),
                 filter_intensity: payload.get("filterIntensity").and_then(|v| v.as_f64()).unwrap_or(0.85),
                 layer: 0,

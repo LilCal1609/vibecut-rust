@@ -5,9 +5,9 @@ use crate::media::{
     PhoneVideo, ThumbnailCache, VideoDecoder, VIDEO_FILTERS,
 };
 use crate::model::{
-    aspect_dims, clamp_f64, default_token, eval_keyframes, make_simple_cue, parse_hex_color,
-    parse_srt_or_lrc, preview_dims, to_hex_color, uid, AudioClip, Keyframe, Project, ProjectSettings,
-    ProjectStore, Selection, TrackKind, VideoClip,
+    aspect_dims, clamp_f64, default_token, eval_keyframes, export_srt, make_simple_cue,
+    parse_hex_color, parse_srt_or_lrc, preview_dims, to_hex_color, uid, AudioClip, Keyframe,
+    LyricCue, Project, ProjectSettings, ProjectStore, Selection, TrackKind, VideoClip,
 };
 use egui::{
     Align2, Color32, ColorImage, FontId, Pos2, Rect, Response, RichText, Rounding, Sense, Stroke,
@@ -86,6 +86,93 @@ enum Icon {
     Fullscreen,
     ExitFullscreen,
     Sparkles,
+    Flag,
+    BeatAuto,
+}
+
+#[derive(Clone)]
+struct LyricStyleClipboard {
+    base_font: String,
+    base_size: f64,
+    y_offset: f64,
+    color: Option<String>,
+    glow_color: Option<String>,
+    glow_radius: Option<f64>,
+    stroke_width: Option<f64>,
+    stroke_color: Option<String>,
+    letter_spacing: Option<f64>,
+    bold: bool,
+    italic: bool,
+    underline: bool,
+    uppercase: bool,
+    effect: Option<String>,
+    anim_in: String,
+    anim_out: String,
+    anim_loop: String,
+    anim_in_dur: f64,
+    anim_out_dur: f64,
+    plate_opacity: f64,
+    plate_color: String,
+    plate_radius: f64,
+}
+
+impl LyricStyleClipboard {
+    fn from_cue(c: &LyricCue) -> Self {
+        let tk = c.tokens.first();
+        Self {
+            base_font: tk.and_then(|t| t.font.clone()).unwrap_or_else(|| c.base_font.clone()),
+            base_size: tk.and_then(|t| t.size).unwrap_or(c.base_size),
+            y_offset: c.y_offset,
+            color: tk.and_then(|t| t.color.clone()),
+            glow_color: tk.and_then(|t| t.glow_color.clone()),
+            glow_radius: tk.and_then(|t| t.glow_radius),
+            stroke_width: tk.and_then(|t| t.stroke_width),
+            stroke_color: tk.and_then(|t| t.stroke_color.clone()),
+            letter_spacing: tk.and_then(|t| t.letter_spacing),
+            bold: tk.map(|t| t.bold).unwrap_or(false),
+            italic: tk.map(|t| t.italic).unwrap_or(false),
+            underline: tk.map(|t| t.underline).unwrap_or(false),
+            uppercase: tk.map(|t| t.uppercase).unwrap_or(false),
+            effect: tk.and_then(|t| t.effect.clone()),
+            anim_in: c.anim_in.clone(),
+            anim_out: c.anim_out.clone(),
+            anim_loop: c.anim_loop.clone(),
+            anim_in_dur: c.anim_in_dur,
+            anim_out_dur: c.anim_out_dur,
+            plate_opacity: c.plate_opacity,
+            plate_color: c.plate_color.clone(),
+            plate_radius: c.plate_radius,
+        }
+    }
+
+    fn apply_to(&self, c: &mut LyricCue) {
+        c.base_font = self.base_font.clone();
+        c.base_size = self.base_size;
+        c.y_offset = self.y_offset;
+        c.anim_in = self.anim_in.clone();
+        c.anim_out = self.anim_out.clone();
+        c.anim_loop = self.anim_loop.clone();
+        c.anim_in_dur = self.anim_in_dur;
+        c.anim_out_dur = self.anim_out_dur;
+        c.plate_opacity = self.plate_opacity;
+        c.plate_color = self.plate_color.clone();
+        c.plate_radius = self.plate_radius;
+        for tk in &mut c.tokens {
+            tk.font = Some(self.base_font.clone());
+            tk.size = Some(self.base_size);
+            tk.color = self.color.clone();
+            tk.glow_color = self.glow_color.clone();
+            tk.glow_radius = self.glow_radius;
+            tk.stroke_width = self.stroke_width;
+            tk.stroke_color = self.stroke_color.clone();
+            tk.letter_spacing = self.letter_spacing;
+            tk.bold = self.bold;
+            tk.italic = self.italic;
+            tk.underline = self.underline;
+            tk.uppercase = self.uppercase;
+            tk.effect = self.effect.clone();
+        }
+    }
 }
 
 #[derive(Clone)]
@@ -226,6 +313,8 @@ pub struct VibeCutApp {
     show_phone_modal: bool,
     drag: Option<DragMode>,
     snap_guide_t: Option<f64>,
+    copied_lyric_style: Option<LyricStyleClipboard>,
+    ctx_menu: Option<(TrackKind, String, Pos2)>,
 
     player_fullscreen: bool,
     was_os_fullscreen_before_player: bool,
@@ -316,6 +405,8 @@ impl VibeCutApp {
             show_phone_modal: false,
             drag: None,
             snap_guide_t: None,
+            copied_lyric_style: None,
+            ctx_menu: None,
             player_fullscreen: false,
             was_os_fullscreen_before_player: false,
             show_export_modal: false,
@@ -430,12 +521,14 @@ impl VibeCutApp {
         let mut do_undo = false;
         let mut do_redo = false;
         let mut do_player_fs = false;
+        let mut do_marker = false;
 
         ctx.input(|i| {
             if i.key_pressed(egui::Key::Space) { self.set_playing(!self.playing); }
             if i.key_pressed(egui::Key::ArrowLeft) { self.seek_to(self.playhead - 1.0 / 30.0); }
             if i.key_pressed(egui::Key::ArrowRight) { self.seek_to(self.playhead + 1.0 / 30.0); }
             if !i.modifiers.ctrl && i.key_pressed(egui::Key::F) { do_player_fs = true; }
+            if !i.modifiers.ctrl && i.key_pressed(egui::Key::M) { do_marker = true; }
             if (i.modifiers.ctrl && i.key_pressed(egui::Key::B)) || (!i.modifiers.ctrl && i.key_pressed(egui::Key::S)) { do_split = true; }
             if i.modifiers.ctrl && i.key_pressed(egui::Key::D) { do_dup = true; }
             if i.key_pressed(egui::Key::K) { do_kf = true; }
@@ -445,6 +538,7 @@ impl VibeCutApp {
         });
 
         if do_player_fs { self.toggle_player_fullscreen(ctx); }
+        if do_marker { self.action_toggle_beat_marker(); }
         if do_split { self.action_split(); }
         if do_dup { self.action_duplicate(); }
         if do_kf { self.action_add_keyframe(); }
@@ -640,6 +734,99 @@ impl VibeCutApp {
             self.active_word_idx = None;
             self.store.lock().unwrap().delete_item(&sel.id);
         }
+    }
+
+    fn action_toggle_beat_marker(&mut self) {
+        let t = (self.playhead * 100.0).round() / 100.0;
+        let mut st = self.store.lock().unwrap();
+        st.snapshot_undo();
+        if let Some(pos) = st.project.markers.iter().position(|m| (*m - t).abs() < 0.12) {
+            st.project.markers.remove(pos);
+            st.persist();
+            st.set_toast(format!("Đã bỏ mốc Beat @ {:.2}s", t), false);
+        } else {
+            st.project.markers.push(t);
+            st.project.markers.sort_by(|a, b| a.partial_cmp(b).unwrap_or(std::cmp::Ordering::Equal));
+            st.persist();
+            st.set_toast(format!("Đã cắm mốc Beat @ {:.2}s", t), false);
+        }
+    }
+
+    fn action_auto_detect_beats(&mut self) {
+        let target = {
+            let st = self.store.lock().unwrap();
+            if let Some(Selection { track: TrackKind::Audio, ref id }) = self.selected {
+                st.project.audio_track.iter().find(|a| a.id == *id).map(|a| (a.media_id.clone(), a.start, a.in_point, a.duration))
+            } else {
+                None
+            }
+            .or_else(|| st.project.audio_track.first().map(|a| (a.media_id.clone(), a.start, a.in_point, a.duration)))
+            .or_else(|| st.project.video_track.first().map(|v| (v.media_id.clone(), v.start, v.in_point, v.duration)))
+        };
+        let Some((mid, start, in_pt, dur)) = target else {
+            self.store.lock().unwrap().set_toast("Thêm 1 bản nhạc hoặc video trước để bắt nhịp Beat", false);
+            return;
+        };
+        match self.audio.detect_beats(&mid, start, in_pt, dur) {
+            Some(beats) if !beats.is_empty() => {
+                let cnt = beats.len();
+                let mut st = self.store.lock().unwrap();
+                st.snapshot_undo();
+                st.project.markers = beats;
+                st.persist();
+                st.set_toast(format!("Đã tự động bắt {} nhịp Beat (hít tự động khi kéo clip)", cnt), false);
+            }
+            _ => {
+                self.store.lock().unwrap().set_toast("Sóng âm đang nạp hoặc không đủ nhịp rõ để bắt Beat", false);
+            }
+        }
+    }
+
+    fn action_extract_audio(&mut self, video_id: &str) {
+        let res = self.store.lock().unwrap().extract_audio_from_video(video_id);
+        match res {
+            Ok(aid) => self.select_item(TrackKind::Audio, aid),
+            Err(e) => self.store.lock().unwrap().set_toast(e, false),
+        }
+    }
+
+    fn action_copy_lyric_style(&mut self, cue_id: &str) {
+        let mut st = self.store.lock().unwrap();
+        if let Some(c) = st.project.lyrics_track.iter().find(|x| x.id == cue_id) {
+            self.copied_lyric_style = Some(LyricStyleClipboard::from_cue(c));
+            st.set_toast("Đã sao chép kiểu chữ (font, màu, hiệu ứng, hoạt ảnh)", false);
+        }
+    }
+
+    fn action_paste_lyric_style(&mut self, cue_id: &str) {
+        let Some(ref style) = self.copied_lyric_style else {
+            self.store.lock().unwrap().set_toast("Chưa sao chép kiểu chữ nào", false);
+            return;
+        };
+        let mut st = self.store.lock().unwrap();
+        if !st.project.lyrics_track.iter().any(|x| x.id == cue_id) {
+            return;
+        }
+        st.snapshot_undo();
+        if let Some(c) = st.project.lyrics_track.iter_mut().find(|x| x.id == cue_id) {
+            style.apply_to(c);
+        }
+        st.persist();
+        st.set_toast("Đã dán kiểu chữ", false);
+    }
+
+    fn action_apply_lyric_style_to_all(&mut self, cue_id: &str) {
+        let mut st = self.store.lock().unwrap();
+        let Some(style) = st.project.lyrics_track.iter().find(|x| x.id == cue_id).map(LyricStyleClipboard::from_cue) else {
+            return;
+        };
+        let cnt = st.project.lyrics_track.len();
+        st.snapshot_undo();
+        for c in &mut st.project.lyrics_track {
+            style.apply_to(c);
+        }
+        st.persist();
+        st.set_toast(format!("Đã áp kiểu chữ cho tất cả {} câu", cnt), false);
     }
 
     fn validate_selection(&mut self) {
@@ -841,6 +1028,7 @@ impl VibeCutApp {
                                 ui.separator();
                                 if ui.button("Nhập Video / Nhạc...").clicked() { self.import_media_dialog(); ui.close_menu(); }
                                 if ui.button("Nhập phụ đề SRT / LRC...").clicked() { self.import_subtitles_dialog(); ui.close_menu(); }
+                                if ui.button("Xuất phụ đề (.SRT)...").clicked() { self.export_srt_dialog(); ui.close_menu(); }
                                 if ui.button("Lấy video từ Điện thoại (ADB)...").clicked() { self.show_phone_modal = true; ui.close_menu(); }
                                 ui.separator();
                                 if ui.button(if is_os_fs { "Thoát toàn màn hình (F11)" } else { "Toàn màn hình (F11)" }).clicked() {
@@ -957,6 +1145,10 @@ impl VibeCutApp {
                                             self.import_subtitles_dialog();
                                             ui.close_menu();
                                         }
+                                        if ui.button("Xuất phụ đề (.SRT)...").clicked() {
+                                            self.export_srt_dialog();
+                                            ui.close_menu();
+                                        }
                                         if ui.button("Lấy video từ Điện thoại (ADB)...").clicked() {
                                             self.show_phone_modal = true;
                                             ui.close_menu();
@@ -1039,7 +1231,7 @@ impl VibeCutApp {
                                                             brightness: 0.0, contrast: 1.0,
                                                             saturation: 1.0, vignette: 0.0, blur: 0.0, rgb_glitch: 0.0,
                                                             flip_h: false, flip_v: false, reverse: false, freeze: false,
-                                                            blend_mode: "normal".into(), transition_in: "none".into(),
+                                                            blend_mode: "normal".into(), transition_in: "none".into(), transition_dur: 0.35,
                                                             filter: "none".into(), filter_intensity: 0.85, layer: 0, keyframes: vec![],
                                                         });
                                                     }
@@ -1409,9 +1601,11 @@ impl VibeCutApp {
                                     ("Space", "Phát / Tạm dừng"),
                                     ("S / Ctrl+B", "Tách đoạn tại đầu phát"),
                                     ("K", "Đặt Keyframe"),
+                                    ("M", "Đánh dấu nhịp Beat"),
                                     ("Ctrl+D", "Nhân đôi đoạn"),
                                     ("Ctrl+Z / Y", "Hoàn tác / Làm lại"),
                                     ("F / F11", "Toàn màn hình video / app"),
+                                    ("Chuột phải", "Menu công cụ đoạn"),
                                     ("Delete", "Xóa đoạn đang chọn"),
                                 ] {
                                     ui.horizontal(|ui| {
@@ -1671,6 +1865,29 @@ impl VibeCutApp {
                                                         changed = true;
                                                     }
                                                 });
+                                            ui.add_space(8.0);
+                                            let cur_cid = sel.id.clone();
+                                            let mut do_apply_all = false;
+                                            let mut do_copy_style = false;
+                                            let mut do_paste_style = false;
+                                            ui.horizontal(|ui| {
+                                                if attach_tooltip(ui.small_button("Áp cho tất cả"), "Áp font, màu, hiệu ứng & hoạt ảnh của câu này cho toàn bộ các câu chữ").clicked() {
+                                                    do_apply_all = true;
+                                                }
+                                                if attach_tooltip(ui.small_button("Chép kiểu"), "Sao chép kiểu chữ để dán sang câu khác").clicked() {
+                                                    do_copy_style = true;
+                                                }
+                                                if self.copied_lyric_style.is_some() && attach_tooltip(ui.small_button("Dán kiểu"), "Dán kiểu chữ đã sao chép vào câu này").clicked() {
+                                                    do_paste_style = true;
+                                                }
+                                            });
+                                            if do_apply_all || do_copy_style || do_paste_style {
+                                                drop(st);
+                                                if do_apply_all { self.action_apply_lyric_style_to_all(&cur_cid); }
+                                                if do_copy_style { self.action_copy_lyric_style(&cur_cid); }
+                                                if do_paste_style { self.action_paste_lyric_style(&cur_cid); }
+                                                return;
+                                            }
                                         }
                                         InspTab::Effects => {
                                             // Visual CapCut Text Effect Swatch Grid!
@@ -1752,6 +1969,7 @@ impl VibeCutApp {
                                         }
                                         hairline_sep(ui);
                                         changed |= pro_slider(ui, "Tốc độ", &mut clip.speed, 0.25..=4.0, 2, "x");
+                                        let mut do_extract_audio = false;
                                         ui.horizontal(|ui| {
                                             let sound_lbl = if clip.muted { "Đã tắt tiếng" } else { "Âm thanh gốc" };
                                             if style_toggle_tip(ui, sound_lbl, !clip.muted, "Bật / Tắt tiếng gốc của video clip") {
@@ -1761,7 +1979,16 @@ impl VibeCutApp {
                                                 }
                                                 changed = true;
                                             }
+                                            if attach_tooltip(ui.small_button("Tách âm thanh"), "Tách tiếng gốc của video xuống hàng A1 riêng để chỉnh độc lập").clicked() {
+                                                do_extract_audio = true;
+                                            }
                                         });
+                                        if do_extract_audio {
+                                            let vid_id = sel.id.clone();
+                                            drop(st);
+                                            self.action_extract_audio(&vid_id);
+                                            return;
+                                        }
                                         if !clip.muted {
                                             let mut vol_pct = clip.volume * 100.0;
                                             if pro_slider(ui, "Âm lượng", &mut vol_pct, 0.0..=200.0, 0, "%") {
@@ -1776,17 +2003,30 @@ impl VibeCutApp {
                                             if style_toggle_tip(ui, "Tua ngược", clip.reverse, "Phát ngược video từ cuối về đầu") { clip.reverse = !clip.reverse; changed = true; }
                                         });
                                         ui.add_space(6.0);
-                                        egui::CollapsingHeader::new(RichText::new("Hòa trộn & Chuyển cảnh").size(11.5).color(TEXT_SEC))
-                                            .default_open(false)
+                                        egui::CollapsingHeader::new(RichText::new("Chuyển cảnh & Hòa trộn").size(11.5).color(TEXT_SEC))
+                                            .default_open(clip.transition_in != "none" || clip.blend_mode != "normal")
                                             .show(ui, |ui| {
+                                                let tr_opts = [
+                                                    ("none", "Không"),
+                                                    ("fade", "Mờ dần vào"),
+                                                    ("flash", "Chớp sáng"),
+                                                    ("zoom_in", "Phóng vào"),
+                                                    ("zoom_out", "Thu vào"),
+                                                    ("slide_left", "Trượt ngang"),
+                                                    ("blur_in", "Mờ nét rõ dần"),
+                                                ];
+                                                let cur_tr_lbl = tr_opts.iter().find(|(id, _)| *id == clip.transition_in).map(|(_, l)| *l).unwrap_or("Không");
                                                 ui.horizontal(|ui| {
                                                     ui.label(RichText::new("Chuyển vào").size(11.0).color(TEXT_SEC));
-                                                    egui::ComboBox::from_id_salt("v_tr").selected_text(&clip.transition_in).show_ui(ui, |ui| {
-                                                        for opt in ["none", "flash", "fade"] {
-                                                            if ui.selectable_label(clip.transition_in == opt, opt).clicked() { clip.transition_in = opt.into(); changed = true; }
+                                                    egui::ComboBox::from_id_salt("v_tr").selected_text(cur_tr_lbl).show_ui(ui, |ui| {
+                                                        for (id, lbl) in tr_opts {
+                                                            if ui.selectable_label(clip.transition_in == id, lbl).clicked() { clip.transition_in = id.into(); changed = true; }
                                                         }
                                                     });
                                                 });
+                                                if clip.transition_in != "none" {
+                                                    changed |= pro_slider(ui, "Thời lượng", &mut clip.transition_dur, 0.15..=1.5, 2, "s");
+                                                }
                                                 ui.horizontal(|ui| {
                                                     ui.label(RichText::new("Hòa trộn").size(11.0).color(TEXT_SEC));
                                                     egui::ComboBox::from_id_salt("v_blend").selected_text(&clip.blend_mode).show_ui(ui, |ui| {
@@ -1915,6 +2155,15 @@ impl VibeCutApp {
                             if icon_btn(ui, Icon::Sparkles, false, "Mở nhanh kho Hiệu ứng chữ Tiếng Anh").clicked() {
                                 self.left_tab = LeftTab::Text;
                                 self.text_sub_tab = TextSubTab::EnglishFx;
+                            }
+                            ui.add_space(4.0);
+                            v_divider(ui);
+                            ui.add_space(4.0);
+                            if icon_btn(ui, Icon::Flag, false, "Cắm / Bỏ mốc nhịp Beat tại đầu phát (M)").clicked() {
+                                self.action_toggle_beat_marker();
+                            }
+                            if icon_btn(ui, Icon::BeatAuto, false, "Tự bắt nhịp Beat từ sóng âm nhạc").clicked() {
+                                self.action_auto_detect_beats();
                             }
 
                             ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
@@ -2189,6 +2438,18 @@ impl VibeCutApp {
                                 painter.line_segment([Pos2::new(gx, rect.min.y), Pos2::new(gx, rect.max.y)], Stroke::new(1.5_f32, ACCENT));
                             }
 
+                            // Golden Beat Markers on ruler + subtle vertical rhythm guides
+                            let beat_col = Color32::from_rgb(255, 198, 48);
+                            for &mt in &proj.markers {
+                                let mx = track_left + mt as f32 * px;
+                                if mx < track_left - 4.0 || mx > rect.max.x + 4.0 { continue; }
+                                painter.line_segment(
+                                    [Pos2::new(mx, ruler_rect.max.y), Pos2::new(mx, rect.max.y)],
+                                    Stroke::new(1.0_f32, Color32::from_rgba_unmultiplied(255, 198, 48, 36)),
+                                );
+                                draw_diamond(&painter, Pos2::new(mx, ruler_rect.max.y - 4.5), 4.0, beat_col);
+                            }
+
                             // Glowing CapCut Playhead Needle
                             let ph_x = track_left + self.playhead as f32 * px;
                             painter.line_segment([Pos2::new(ph_x, rect.min.y + 9.0), Pos2::new(ph_x, rect.max.y)], Stroke::new(3.0_f32, Color32::from_rgba_unmultiplied(0, 212, 218, 45)));
@@ -2253,7 +2514,25 @@ impl VibeCutApp {
                                 }
                             }
 
-                            if ptr_down {
+                            // Right-click Context Menu on any Timeline Clip (CapCut style)
+                            if ctx.input(|i| i.pointer.secondary_pressed()) {
+                                if let Some(pos) = ptr_pos {
+                                    let mut opened = false;
+                                    for hc in hits.iter().rev() {
+                                        if hc.rect.contains(pos) {
+                                            self.select_item(hc.track, hc.id.clone());
+                                            self.ctx_menu = Some((hc.track, hc.id.clone(), pos));
+                                            opened = true;
+                                            break;
+                                        }
+                                    }
+                                    if !opened {
+                                        self.ctx_menu = None;
+                                    }
+                                }
+                            }
+
+                            if ptr_down && self.ctx_menu.is_none() {
                                 if let Some(pos) = ptr_pos {
                                     let mut handled = false;
                                     for (trk, ir) in &rail_toggle_hits {
@@ -2937,7 +3216,7 @@ impl VibeCutApp {
                             st.project = Project {
                                 id: uid("proj"), name: self.new_proj_name.clone(),
                                 settings: ProjectSettings { width: w, height: h, fps: 30, aspect: self.new_proj_aspect.clone(), codec: None },
-                                media: vec![], video_track: vec![], audio_track: vec![], lyrics_track: vec![],
+                                media: vec![], video_track: vec![], audio_track: vec![], lyrics_track: vec![], markers: vec![],
                             };
                             st.persist();
                             self.selected = None;
@@ -2948,6 +3227,69 @@ impl VibeCutApp {
                         if ui.button("Hủy").clicked() { self.show_new_modal = false; }
                     });
                 });
+        }
+
+        // Floating CapCut-style Right-Click Context Menu for Timeline clips
+        if let Some((trk, cid, pos)) = self.ctx_menu.clone() {
+            let mut close = false;
+            let area_resp = egui::Area::new(egui::Id::new("clip_ctx_menu"))
+                .fixed_pos(pos + Vec2::new(4.0, 4.0))
+                .order(egui::Order::Foreground)
+                .show(ctx, |ui| {
+                    egui::Frame::none()
+                        .fill(Color32::from_rgb(24, 24, 32))
+                        .rounding(Rounding::same(8.0))
+                        .inner_margin(egui::Margin::same(6.0))
+                        .stroke(Stroke::new(1.0_f32, Color32::from_rgb(66, 68, 86)))
+                        .shadow(egui::epaint::Shadow {
+                            offset: Vec2::new(0.0, 6.0),
+                            blur: 14.0,
+                            spread: 0.0,
+                            color: Color32::from_rgba_unmultiplied(0, 0, 0, 175),
+                        })
+                        .show(ui, |ui| {
+                            ui.set_min_width(185.0);
+                            if ui.button("Tách đoạn tại đầu phát (S)").clicked() { self.action_split(); close = true; }
+                            if ui.button("Nhân đôi đoạn (Ctrl+D)").clicked() { self.action_duplicate(); close = true; }
+                            if trk == TrackKind::Lyrics {
+                                ui.separator();
+                                if ui.button("Sao chép kiểu chữ").clicked() { self.action_copy_lyric_style(&cid); close = true; }
+                                if self.copied_lyric_style.is_some() && ui.button("Dán kiểu chữ").clicked() {
+                                    self.action_paste_lyric_style(&cid);
+                                    close = true;
+                                }
+                                if ui.button("Áp kiểu này cho tất cả câu").clicked() {
+                                    self.action_apply_lyric_style_to_all(&cid);
+                                    close = true;
+                                }
+                            } else if trk == TrackKind::Video {
+                                ui.separator();
+                                if ui.button("Tách âm thanh xuống A1").clicked() { self.action_extract_audio(&cid); close = true; }
+                                if ui.button("Đóng băng khung hình 2s").clicked() { self.action_freeze(); close = true; }
+                            }
+                            if !self.store.lock().unwrap().project.markers.is_empty() {
+                                ui.separator();
+                                if ui.button("Xóa tất cả mốc Beat").clicked() {
+                                    let mut st = self.store.lock().unwrap();
+                                    st.snapshot_undo();
+                                    st.project.markers.clear();
+                                    st.persist();
+                                    st.set_toast("Đã xóa toàn bộ mốc Beat", false);
+                                    close = true;
+                                }
+                            }
+                            ui.separator();
+                            if ui.button(RichText::new("Xóa đoạn (Delete)").color(Color32::from_rgb(245, 110, 110))).clicked() {
+                                self.action_delete();
+                                close = true;
+                            }
+                        });
+                });
+            if close || ctx.input(|i| i.key_pressed(egui::Key::Escape))
+                || (ctx.input(|i| i.pointer.primary_pressed()) && !area_resp.response.rect.contains(ctx.input(|i| i.pointer.interact_pos()).unwrap_or(Pos2::ZERO)))
+            {
+                self.ctx_menu = None;
+            }
         }
 
         let toast = self.store.lock().unwrap().toast.clone();
@@ -2978,6 +3320,27 @@ impl VibeCutApp {
             for f in files { st.project.media.push(probe_media(f.to_string_lossy().as_ref())); }
             st.persist();
             st.set_toast("Đã nhập tệp phương tiện", false);
+        }
+    }
+
+    fn export_srt_dialog(&mut self) {
+        let (default_name, srt) = {
+            let st = self.store.lock().unwrap();
+            (format!("{}.srt", st.project.name), export_srt(&st.project.lyrics_track))
+        };
+        if srt.is_empty() {
+            self.store.lock().unwrap().set_toast("Chưa có câu chữ nào để xuất SRT", false);
+            return;
+        }
+        if let Some(path) = rfd::FileDialog::new()
+            .set_file_name(&default_name)
+            .add_filter("Phụ đề SubRip (.srt)", &["srt"])
+            .save_file()
+        {
+            match fs::write(&path, srt) {
+                Ok(()) => self.store.lock().unwrap().set_toast(format!("Đã xuất phụ đề {}", path.file_name().and_then(|s| s.to_str()).unwrap_or("subtitles.srt")), false),
+                Err(e) => self.store.lock().unwrap().set_toast(format!("Lỗi lưu SRT: {}", e), false),
+            }
         }
     }
 
@@ -3478,6 +3841,24 @@ fn draw_icon(p: &egui::Painter, icon: Icon, c: Pos2, sz: f32, col: Color32) {
             p.line_segment([Pos2::new(c.x - h * 0.85, c.y), Pos2::new(c.x + h * 0.85, c.y)], Stroke::new(1.4_f32, ACCENT));
             p.circle_filled(Pos2::new(c.x + h * 0.55, c.y - h * 0.55), 1.4, col);
         }
+        Icon::Flag => {
+            let pole_x = c.x - h * 0.45;
+            p.line_segment([Pos2::new(pole_x, c.y - h * 0.8), Pos2::new(pole_x, c.y + h * 0.8)], s);
+            let pts = vec![
+                Pos2::new(pole_x, c.y - h * 0.78),
+                Pos2::new(c.x + h * 0.72, c.y - h * 0.35),
+                Pos2::new(pole_x, c.y + h * 0.12),
+            ];
+            p.add(egui::Shape::convex_polygon(pts, Color32::from_rgb(255, 198, 48), Stroke::NONE));
+        }
+        Icon::BeatAuto => {
+            let gold = Color32::from_rgb(255, 198, 48);
+            let sw = Stroke::new(1.5_f32, gold);
+            p.line_segment([Pos2::new(c.x - h * 0.65, c.y + h * 0.25), Pos2::new(c.x - h * 0.65, c.y - h * 0.25)], s);
+            p.line_segment([Pos2::new(c.x - h * 0.22, c.y + h * 0.75), Pos2::new(c.x - h * 0.22, c.y - h * 0.75)], sw);
+            p.line_segment([Pos2::new(c.x + h * 0.22, c.y + h * 0.42), Pos2::new(c.x + h * 0.22, c.y - h * 0.42)], s);
+            p.line_segment([Pos2::new(c.x + h * 0.65, c.y + h * 0.68), Pos2::new(c.x + h * 0.65, c.y - h * 0.68)], sw);
+        }
         Icon::Magnet => {
             p.line_segment([Pos2::new(c.x - h * 0.55, c.y - h * 0.65), Pos2::new(c.x - h * 0.55, c.y + h * 0.25)], s);
             p.line_segment([Pos2::new(c.x + h * 0.55, c.y - h * 0.65), Pos2::new(c.x + h * 0.55, c.y + h * 0.25)], s);
@@ -3704,6 +4085,7 @@ fn get_item_duration(proj: &Project, track: TrackKind, id: &str) -> f64 {
 fn snap_move(proj: &Project, playhead: f64, raw_start: f64, dur: f64, self_id: &str, px: f32) -> (f64, Option<f64>) {
     let thr = (9.0 / px.max(10.0)) as f64;
     let mut pts = vec![0.0, playhead];
+    pts.extend_from_slice(&proj.markers);
     for c in &proj.lyrics_track { if c.id != self_id { pts.push(c.start); pts.push(c.start + c.duration); } }
     for c in &proj.video_track { if c.id != self_id { pts.push(c.start); pts.push(c.start + c.duration); } }
     for c in &proj.audio_track { if c.id != self_id { pts.push(c.start); pts.push(c.start + c.duration); } }
@@ -3818,10 +4200,16 @@ mod tests {
                 { let mut c = make_simple_cue(0.0, 2.0, "A"); c.layer = 0; c },
                 { let mut c = make_simple_cue(2.0, 2.0, "B"); c.layer = 2; c },
             ],
+            markers: vec![1.5, 3.0],
         };
         compact_track_layers(&mut proj, TrackKind::Lyrics);
         assert_eq!(proj.lyrics_track[0].layer, 0);
         assert_eq!(proj.lyrics_track[1].layer, 1);
+
+        // Snap-to-Beat: dragging near beat marker 1.50s snaps cleanly onto 1.50s
+        let (snapped, guide) = snap_move(&proj, 0.0, 1.44, 1.0, "other_id", 68.0);
+        assert!((snapped - 1.5).abs() < 1e-3);
+        assert_eq!(guide, Some(1.5));
     }
 
     #[test]
