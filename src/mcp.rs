@@ -274,6 +274,8 @@ fn handle_action(action: &str, payload: &Value, store: &Arc<Mutex<ProjectStore>>
                 freeze: false,
                 blend_mode: "normal".into(),
                 transition_in: payload.get("transitionIn").and_then(|v| v.as_str()).unwrap_or("none").into(),
+                filter: payload.get("filter").and_then(|v| v.as_str()).unwrap_or("none").into(),
+                filter_intensity: payload.get("filterIntensity").and_then(|v| v.as_f64()).unwrap_or(0.85),
                 layer: 0,
                 keyframes: vec![],
             };

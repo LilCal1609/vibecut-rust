@@ -1,7 +1,8 @@
 use crate::fonts::{FontEngine, TEXT_EFFECTS};
 use crate::media::{
     adb_list_phone_videos, adb_pull_phone_video, apply_video_fx_rgba, probe_media, spawn_export_job,
-    spawn_self_update, AudioEngine, PhoneVideo, ThumbnailCache, VideoDecoder,
+    spawn_self_update, video_filter_label, AudioEngine, PhoneVideo, ThumbnailCache, VideoDecoder,
+    VIDEO_FILTERS,
 };
 use crate::model::{
     aspect_dims, clamp_f64, default_token, eval_keyframes, make_simple_cue, parse_hex_color,
@@ -42,6 +43,7 @@ enum LeftTab {
 
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum TextSubTab {
+    Vietnamese,
     EnglishFx,
     EnglishFonts,
     SvnFonts,
@@ -202,6 +204,8 @@ pub struct VibeCutApp {
     hidden_video: bool,
     muted_audio: bool,
     svn_query: String,
+    vn_query: String,
+    filter_cat: &'static str,
     phone_videos: Vec<PhoneVideo>,
     show_phone_modal: bool,
     drag: Option<DragMode>,
@@ -274,8 +278,8 @@ impl VibeCutApp {
             preview_buf: Vec::new(),
             last_render_key: (0, 0, -1, 0, 0),
             last_selected_box: None,
-            left_tab: LeftTab::Text, // Start showcasing gorgeous English Font Effects right away or Media
-            text_sub_tab: TextSubTab::EnglishFx,
+            left_tab: LeftTab::Text,
+            text_sub_tab: TextSubTab::Vietnamese,
             insp_tab: InspTab::Main,
             selected: None,
             active_word_idx: None,
@@ -288,6 +292,8 @@ impl VibeCutApp {
             hidden_video: false,
             muted_audio: false,
             svn_query: String::new(),
+            vn_query: String::new(),
+            filter_cat: "Tất cả",
             phone_videos: vec![],
             show_phone_modal: false,
             drag: None,
@@ -831,7 +837,7 @@ impl VibeCutApp {
                             for (tab, lbl) in [
                                 (LeftTab::Media, "Phương tiện"),
                                 (LeftTab::Text, "Văn bản"),
-                                (LeftTab::Effects, "Màu sắc"),
+                                (LeftTab::Effects, "Bộ lọc"),
                             ] {
                                 if underline_tab(ui, lbl, self.left_tab == tab) {
                                     self.left_tab = tab;
@@ -914,7 +920,8 @@ impl VibeCutApp {
                                                             speed: 1.0, volume: 0.0, muted: true, brightness: -0.05, contrast: 1.08,
                                                             saturation: 0.95, vignette: 0.8, blur: 0.0, rgb_glitch: 0.0,
                                                             flip_h: false, flip_v: false, reverse: false, freeze: false,
-                                                            blend_mode: "normal".into(), transition_in: "none".into(), layer: 0, keyframes: vec![],
+                                                            blend_mode: "normal".into(), transition_in: "none".into(),
+                                                            filter: "none".into(), filter_intensity: 0.85, layer: 0, keyframes: vec![],
                                                         });
                                                     }
                                                     st.persist();
@@ -930,22 +937,23 @@ impl VibeCutApp {
                                 });
                             }
                             LeftTab::Text => {
-                                // Clean segmented sub-tabs: [Hiệu ứng EN] [Font EN] [Font SVN]
+                                // Clean 4-way segmented sub-tabs: [Việt Đẹp] [FX EN] [Font EN] [SVN]
                                 egui::Frame::none()
                                     .fill(Color32::from_rgb(13, 13, 17))
                                     .rounding(Rounding::same(7.0))
                                     .inner_margin(egui::Margin::same(3.0))
                                     .show(ui, |ui| {
                                         ui.horizontal(|ui| {
-                                            ui.spacing_mut().item_spacing.x = 3.0;
-                                            let seg_w = ((ui.available_width() - 6.0) / 3.0).max(66.0);
+                                            ui.spacing_mut().item_spacing.x = 2.0;
+                                            let seg_w = ((ui.available_width() - 6.0) / 4.0).max(52.0);
                                             for (st, lbl) in [
-                                                (TextSubTab::EnglishFx, "Hiệu ứng EN"),
+                                                (TextSubTab::Vietnamese, "Việt Đẹp"),
+                                                (TextSubTab::EnglishFx, "FX EN"),
                                                 (TextSubTab::EnglishFonts, "Font EN"),
-                                                (TextSubTab::SvnFonts, "Font SVN"),
+                                                (TextSubTab::SvnFonts, "SVN"),
                                             ] {
                                                 let active = self.text_sub_tab == st;
-                                                let b = egui::Button::new(RichText::new(lbl).size(11.0).color(if active { TEXT_PRI } else { TEXT_SEC }))
+                                                let b = egui::Button::new(RichText::new(lbl).size(10.5).color(if active { TEXT_PRI } else { TEXT_SEC }))
                                                     .fill(if active { BG_CTRL } else { Color32::TRANSPARENT })
                                                     .stroke(Stroke::NONE)
                                                     .rounding(Rounding::same(5.0))
@@ -957,6 +965,49 @@ impl VibeCutApp {
                                 ui.add_space(10.0);
 
                                 match self.text_sub_tab {
+                                    TextSubTab::Vietnamese => {
+                                        ui.add(
+                                            egui::TextEdit::singleline(&mut self.vn_query)
+                                                .hint_text(format!("Tìm trong {} font Việt & CapCut...", self.fonts.vietnamese.len()))
+                                                .desired_width(f32::INFINITY),
+                                        );
+                                        ui.add_space(8.0);
+                                        let kw = self.vn_query.trim().to_lowercase();
+                                        let vn_list: Vec<(String, String)> = self
+                                            .fonts
+                                            .vietnamese
+                                            .iter()
+                                            .filter(|f| kw.is_empty() || f.label.to_lowercase().contains(&kw))
+                                            .map(|f| (f.id.clone(), f.label.clone()))
+                                            .collect();
+                                        egui::ScrollArea::vertical().show(ui, |ui| {
+                                            for (fid, lbl) in vn_list {
+                                                let mut parts = lbl.split(" · ");
+                                                let name = parts.next().unwrap_or(&lbl);
+                                                let tag = parts.next().unwrap_or("Việt mềm");
+                                                let is_capcut = tag.contains("CapCut");
+                                                let (r, resp) = ui.allocate_exact_size(Vec2::new(ui.available_width(), 38.0), Sense::click());
+                                                let p = ui.painter_at(r);
+                                                p.rect_filled(r, Rounding::same(7.0), if resp.hovered() { BG_HOVER } else { BG_CARD });
+                                                p.rect_stroke(r, Rounding::same(7.0), Stroke::new(1.0_f32, if resp.hovered() { ACCENT } else { BORDER_SUBTLE }));
+                                                p.text(Pos2::new(r.min.x + 10.0, r.center().y - 5.5), Align2::LEFT_CENTER, name, FontId::proportional(12.0), TEXT_PRI);
+                                                p.text(
+                                                    Pos2::new(r.min.x + 10.0, r.center().y + 8.5),
+                                                    Align2::LEFT_CENTER,
+                                                    tag,
+                                                    FontId::proportional(9.5),
+                                                    if is_capcut { ACCENT } else { TEXT_MUT },
+                                                );
+                                                if resp.hovered() {
+                                                    p.text(Pos2::new(r.max.x - 10.0, r.center().y), Align2::RIGHT_CENTER, "Dùng", FontId::proportional(10.5), ACCENT);
+                                                }
+                                                if resp.clicked() {
+                                                    self.apply_font_to_selection_or_insert(&fid, name, "Chữ Việt mềm mại");
+                                                }
+                                                ui.add_space(4.0);
+                                            }
+                                        });
+                                    }
                                     TextSubTab::EnglishFx => {
                                         let card_w = ((ui.available_width() - 10.0) * 0.5).max(100.0);
                                         egui::ScrollArea::vertical().show(ui, |ui| {
@@ -1046,37 +1097,107 @@ impl VibeCutApp {
                                 }
                             }
                             LeftTab::Effects => {
-                                let presets = [
-                                    ("Đêm Moody", [26, 22, 18], [58, 42, 26], -0.06, 1.08, 0.92, 0.85, 0.0),
-                                    ("Tối sâu nổi chữ", [14, 16, 24], [32, 36, 48], -0.22, 1.15, 0.85, 1.0, 0.0),
-                                    ("Cổ điển ấm", [44, 30, 18], [94, 64, 36], -0.04, 1.12, 1.18, 0.9, 0.0),
-                                    ("Đen trắng", [24, 24, 28], [68, 68, 76], -0.08, 1.25, 0.0, 0.95, 0.0),
-                                    ("Mờ hậu cảnh", [16, 32, 42], [32, 66, 82], -0.10, 1.05, 0.90, 0.7, 6.0),
-                                    ("Neon Đêm", [22, 14, 38], [16, 56, 72], -0.08, 1.18, 1.25, 0.85, 0.0),
-                                ];
-                                let card_w = ((ui.available_width() - 10.0) * 0.5).max(98.0);
-                                egui::Grid::new("fx_grid").num_columns(2).spacing([10.0, 10.0]).show(ui, |ui| {
-                                    for (i, (name, c1, c2, br, ct, sat, vig, blur)) in presets.iter().enumerate() {
-                                        let (r, resp) = ui.allocate_exact_size(Vec2::new(card_w, 58.0), Sense::click());
-                                        let p = ui.painter_at(r);
-                                        paint_two_tone_rect(&p, r, Color32::from_rgb(c1[0], c1[1], c1[2]), Color32::from_rgb(c2[0], c2[1], c2[2]), 7.0);
-                                        p.rect_stroke(r, Rounding::same(7.0), Stroke::new(1.0_f32, if resp.hovered() { ACCENT } else { BORDER_SUBTLE }));
-                                        p.text(r.center(), Align2::CENTER_CENTER, *name, FontId::proportional(11.5), TEXT_PRI);
-                                        if resp.clicked() {
-                                            let mut st = self.store.lock().unwrap();
-                                            if let Some(Selection { track: TrackKind::Video, ref id }) = self.selected {
-                                                st.snapshot_undo();
-                                                if let Some(v) = st.project.video_track.iter_mut().find(|x| x.id == *id) {
-                                                    v.brightness = *br; v.contrast = *ct; v.saturation = *sat; v.vignette = *vig; v.blur = *blur;
-                                                }
-                                                st.persist();
-                                                st.set_toast(format!("Màu: {}", name), false);
-                                            } else {
-                                                st.set_toast("Chọn 1 clip Video trên timeline trước", false);
-                                            }
+                                // Category filter pills
+                                ui.horizontal_wrapped(|ui| {
+                                    ui.spacing_mut().item_spacing = Vec2::new(4.0, 4.0);
+                                    for cat in ["Tất cả", "Phim", "Đêm", "Mềm", "Cổ điển"] {
+                                        if style_toggle(ui, cat, self.filter_cat == cat) {
+                                            self.filter_cat = cat;
                                         }
-                                        if i % 2 == 1 { ui.end_row(); }
                                     }
+                                });
+                                ui.add_space(8.0);
+
+                                // Identify target video clip (selected video OR active video at playhead OR first video)
+                                let target_vid_info: Option<(String, String, f64)> = {
+                                    let st = self.store.lock().unwrap();
+                                    let sel_v = match &self.selected {
+                                        Some(Selection { track: TrackKind::Video, id }) => {
+                                            st.project.video_track.iter().find(|v| v.id == *id)
+                                        }
+                                        _ => None,
+                                    };
+                                    sel_v
+                                        .or_else(|| {
+                                            st.project.video_track.iter().rev().find(|v| {
+                                                self.playhead >= v.start && self.playhead < v.start + v.duration
+                                            })
+                                        })
+                                        .or_else(|| st.project.video_track.first())
+                                        .map(|v| (v.id.clone(), v.filter.clone(), v.filter_intensity))
+                                };
+
+                                if let Some((ref vid_id, ref cur_fid, mut cur_int)) = target_vid_info {
+                                    let mut pct = cur_int * 100.0;
+                                    if pro_slider(ui, "Cường độ lọc", &mut pct, 0.0..=100.0, 0, "%") {
+                                        cur_int = pct / 100.0;
+                                        let mut st = self.store.lock().unwrap();
+                                        if let Some(v) = st.project.video_track.iter_mut().find(|x| x.id == *vid_id) {
+                                            v.filter_intensity = cur_int;
+                                        }
+                                        st.persist();
+                                    }
+                                    ui.add_space(6.0);
+                                    let _ = cur_fid;
+                                }
+
+                                let cur_active_filter = target_vid_info.as_ref().map(|x| x.1.as_str()).unwrap_or("none");
+                                let card_w = ((ui.available_width() - 10.0) * 0.5).max(98.0);
+                                egui::ScrollArea::vertical().show(ui, |ui| {
+                                    egui::Grid::new("fx_grid").num_columns(2).spacing([10.0, 10.0]).show(ui, |ui| {
+                                        let filtered: Vec<_> = VIDEO_FILTERS
+                                            .iter()
+                                            .filter(|f| self.filter_cat == "Tất cả" || f.id == "none" || f.category == self.filter_cat)
+                                            .collect();
+                                        for (i, flt) in filtered.iter().enumerate() {
+                                            let is_active = cur_active_filter == flt.id;
+                                            let (r, resp) = ui.allocate_exact_size(Vec2::new(card_w, 60.0), Sense::click());
+                                            let p = ui.painter_at(r);
+                                            paint_two_tone_rect(
+                                                &p,
+                                                r,
+                                                Color32::from_rgb(flt.top_col[0], flt.top_col[1], flt.top_col[2]),
+                                                Color32::from_rgb(flt.bot_col[0], flt.bot_col[1], flt.bot_col[2]),
+                                                8.0,
+                                            );
+                                            // Subtle highlight dot + bottom legibility scrim
+                                            p.circle_filled(
+                                                Pos2::new(r.min.x + 12.0, r.min.y + 12.0),
+                                                4.0,
+                                                Color32::from_rgb(flt.badge_col[0], flt.badge_col[1], flt.badge_col[2]),
+                                            );
+                                            let bar = Rect::from_min_max(Pos2::new(r.min.x, r.max.y - 22.0), r.max);
+                                            p.rect_filled(bar, Rounding { nw: 0.0, ne: 0.0, sw: 8.0, se: 8.0 }, Color32::from_rgba_unmultiplied(10, 10, 14, 175));
+                                            p.text(bar.center(), Align2::CENTER_CENTER, flt.name, FontId::proportional(10.8), if is_active { ACCENT } else { TEXT_PRI });
+                                            p.rect_stroke(
+                                                r,
+                                                Rounding::same(8.0),
+                                                Stroke::new(
+                                                    if is_active { 1.6_f32 } else { 1.0_f32 },
+                                                    if is_active { ACCENT } else if resp.hovered() { Color32::from_rgb(90, 90, 110) } else { BORDER_SUBTLE },
+                                                ),
+                                            );
+                                            if resp.clicked() {
+                                                if let Some((ref vid_id, _, _)) = target_vid_info {
+                                                    let mut st = self.store.lock().unwrap();
+                                                    st.snapshot_undo();
+                                                    if let Some(v) = st.project.video_track.iter_mut().find(|x| x.id == *vid_id) {
+                                                        v.filter = flt.id.into();
+                                                        if flt.id != "none" && v.filter_intensity < 0.05 {
+                                                            v.filter_intensity = 0.85;
+                                                        }
+                                                    }
+                                                    st.persist();
+                                                    st.set_toast(format!("Bộ lọc: {}", flt.name), false);
+                                                    drop(st);
+                                                    self.selected = Some(Selection { track: TrackKind::Video, id: vid_id.clone() });
+                                                } else {
+                                                    self.store.lock().unwrap().set_toast("Thêm 1 video vào timeline trước", false);
+                                                }
+                                            }
+                                            if i % 2 == 1 { ui.end_row(); }
+                                        }
+                                    });
                                 });
                             }
                         }
@@ -1115,7 +1236,7 @@ impl VibeCutApp {
                             detail_row(ui, "Khung hình", &format!("{} ({}×{})", aspect, w, h));
                             detail_row(ui, "Tốc độ", &format!("{} fps", fps));
                             detail_row(ui, "Thời lượng", &format!("{:.1} giây", dur));
-                            detail_row(ui, "Font EN / VN", &format!("{} EN · {} SVN", self.fonts.english.len(), self.fonts.svn.len()));
+                            detail_row(ui, "Font Việt / EN", &format!("{} VN · {} EN · {} SVN", self.fonts.vietnamese.len(), self.fonts.english.len(), self.fonts.svn.len()));
                             return;
                         };
 
@@ -1468,6 +1589,30 @@ impl VibeCutApp {
                                                 });
                                             });
                                     } else {
+                                        ui.horizontal(|ui| {
+                                            ui.label(RichText::new("Bộ lọc màu").size(11.2).color(TEXT_SEC));
+                                            ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                                                egui::ComboBox::from_id_salt("v_filter_cb")
+                                                    .selected_text(video_filter_label(&clip.filter))
+                                                    .width(150.0)
+                                                    .show_ui(ui, |ui| {
+                                                        for flt in VIDEO_FILTERS {
+                                                            if ui.selectable_label(clip.filter == flt.id, flt.name).clicked() {
+                                                                clip.filter = flt.id.into();
+                                                                changed = true;
+                                                            }
+                                                        }
+                                                    });
+                                            });
+                                        });
+                                        if clip.filter != "none" {
+                                            let mut pct = clip.filter_intensity * 100.0;
+                                            if pro_slider(ui, "Cường độ lọc", &mut pct, 0.0..=100.0, 0, "%") {
+                                                clip.filter_intensity = pct / 100.0;
+                                                changed = true;
+                                            }
+                                        }
+                                        hairline_sep(ui);
                                         changed |= pro_slider(ui, "Độ sáng", &mut clip.brightness, -0.6..=0.6, 2, "");
                                         changed |= pro_slider(ui, "Tương phản", &mut clip.contrast, 0.4..=2.0, 2, "");
                                         changed |= pro_slider(ui, "Bão hòa", &mut clip.saturation, 0.0..=2.0, 2, "");
@@ -1576,25 +1721,56 @@ impl VibeCutApp {
                         let lane_h = 36.0_f32;
                         let lane_gap = 5.0_f32;
 
-                        let lyrics_layers = proj.lyrics_track.iter().map(|c| c.layer).max().unwrap_or(0) + 1;
-                        let video_layers = proj.video_track.iter().map(|c| c.layer).max().unwrap_or(0) + 1;
-                        let audio_layers = proj.audio_track.iter().map(|c| c.layer).max().unwrap_or(0) + 1;
-
-                        let dragging_track = match &self.drag {
-                            Some(DragMode::Move { track, start_mouse, .. }) if self.multi_layer => {
-                                let ptr_y = ctx.input(|i| i.pointer.hover_pos().map(|p| p.y)).unwrap_or(start_mouse.y);
-                                if (ptr_y - start_mouse.y).abs() > 14.0 { Some(*track) } else { None }
+                        let (drag_move_track, drag_move_id, drag_show_ghost) = match &self.drag {
+                            Some(DragMode::Move { track, id, start_mouse, orig_layer, .. }) if self.multi_layer => {
+                                let ptr_y = ctx
+                                    .input(|i| i.pointer.interact_pos().or(i.pointer.hover_pos()).map(|p| p.y))
+                                    .unwrap_or(start_mouse.y);
+                                let cur_layer = match *track {
+                                    TrackKind::Lyrics => proj.lyrics_track.iter().find(|c| c.id == *id).map(|c| c.layer).unwrap_or(*orig_layer),
+                                    TrackKind::Video => proj.video_track.iter().find(|c| c.id == *id).map(|c| c.layer).unwrap_or(*orig_layer),
+                                    TrackKind::Audio => proj.audio_track.iter().find(|c| c.id == *id).map(|c| c.layer).unwrap_or(*orig_layer),
+                                };
+                                // Only offer a new row below when dragging downward (>10px) or already in that new row
+                                let show = (ptr_y - start_mouse.y) > 10.0 || cur_layer > *orig_layer;
+                                (Some(*track), Some(id.as_str()), show)
                             }
-                            _ => None,
+                            _ => (None, None, false),
                         };
 
+                        // Exclude the currently dragged clip when computing existing layer count so dropping into
+                        // the ghost row never triggers an infinite cascade of new rows in subsequent frames.
+                        let stable_layers = |trk: TrackKind| -> usize {
+                            let ex = if drag_move_track == Some(trk) { drag_move_id } else { None };
+                            let max_other = match trk {
+                                TrackKind::Lyrics => proj.lyrics_track.iter().filter(|c| Some(c.id.as_str()) != ex).map(|c| c.layer).max().unwrap_or(0),
+                                TrackKind::Video => proj.video_track.iter().filter(|c| Some(c.id.as_str()) != ex).map(|c| c.layer).max().unwrap_or(0),
+                                TrackKind::Audio => proj.audio_track.iter().filter(|c| Some(c.id.as_str()) != ex).map(|c| c.layer).max().unwrap_or(0),
+                            };
+                            let drag_orig = match &self.drag {
+                                Some(DragMode::Move { track, orig_layer, .. }) if *track == trk => *orig_layer,
+                                _ => 0,
+                            };
+                            max_other.max(drag_orig) + 1
+                        };
+                        let lyrics_layers = stable_layers(TrackKind::Lyrics);
+                        let video_layers = stable_layers(TrackKind::Video);
+                        let audio_layers = stable_layers(TrackKind::Audio);
+
+                        // Top-to-bottom ordering (0, 1, 2, ...) so adding a ghost row below never shifts existing rows under the cursor!
                         let mut rows: Vec<(TrackKind, usize, bool)> = Vec::new();
-                        if dragging_track == Some(TrackKind::Lyrics) { rows.push((TrackKind::Lyrics, lyrics_layers, true)); }
-                        for l in (0..lyrics_layers).rev() { rows.push((TrackKind::Lyrics, l, false)); }
-                        for l in (0..video_layers).rev() { rows.push((TrackKind::Video, l, false)); }
-                        if dragging_track == Some(TrackKind::Video) { rows.push((TrackKind::Video, video_layers, true)); }
+                        for l in 0..lyrics_layers { rows.push((TrackKind::Lyrics, l, false)); }
+                        if drag_show_ghost && drag_move_track == Some(TrackKind::Lyrics) {
+                            rows.push((TrackKind::Lyrics, lyrics_layers, true));
+                        }
+                        for l in 0..video_layers { rows.push((TrackKind::Video, l, false)); }
+                        if drag_show_ghost && drag_move_track == Some(TrackKind::Video) {
+                            rows.push((TrackKind::Video, video_layers, true));
+                        }
                         for l in 0..audio_layers { rows.push((TrackKind::Audio, l, false)); }
-                        if dragging_track == Some(TrackKind::Audio) { rows.push((TrackKind::Audio, audio_layers, true)); }
+                        if drag_show_ghost && drag_move_track == Some(TrackKind::Audio) {
+                            rows.push((TrackKind::Audio, audio_layers, true));
+                        }
 
                         let timeline_w = ((total_dur as f32 + 4.0) * px).max(ui.available_width() - rail_w - 8.0);
                         let total_h = ruler_h + rows.len() as f32 * (lane_h + lane_gap) + 8.0;
@@ -1647,9 +1823,16 @@ impl VibeCutApp {
                                     rail_toggle_hits.push((trk, icon_r));
                                 }
 
-                                painter.rect_filled(r_lane, Rounding::same(6.0), if is_ghost { Color32::from_rgba_unmultiplied(0, 212, 218, 18) } else { Color32::from_rgb(13, 13, 17) });
+                                painter.rect_filled(r_lane, Rounding::same(6.0), if is_ghost { Color32::from_rgba_unmultiplied(0, 212, 218, 22) } else { Color32::from_rgb(13, 13, 17) });
                                 if is_ghost {
-                                    painter.rect_stroke(r_lane, Rounding::same(6.0), Stroke::new(1.0_f32, ACCENT));
+                                    painter.rect_stroke(r_lane, Rounding::same(6.0), Stroke::new(1.2_f32, ACCENT));
+                                    painter.text(
+                                        Pos2::new(r_lane.min.x + 12.0, r_lane.center().y),
+                                        Align2::LEFT_CENTER,
+                                        "+ Thả vào đây để tạo hàng mới",
+                                        FontId::proportional(10.5),
+                                        ACCENT,
+                                    );
                                 }
                             }
 
@@ -1861,10 +2044,20 @@ impl VibeCutApp {
                             if ptr_up {
                                 if let Some(dm) = self.drag.take() {
                                     self.snap_guide_t = None;
-                                    let was_moved = match dm {
-                                        DragMode::Move { moved, .. } | DragMode::TrimLeft { moved, .. } | DragMode::TrimRight { moved, .. } | DragMode::Keyframe { moved, .. } | DragMode::Canvas { moved, .. } => moved,
+                                    let (was_moved, moved_track) = match dm {
+                                        DragMode::Move { moved, track, .. } => (moved, Some(track)),
+                                        DragMode::TrimLeft { moved, .. }
+                                        | DragMode::TrimRight { moved, .. }
+                                        | DragMode::Keyframe { moved, .. }
+                                        | DragMode::Canvas { moved, .. } => (moved, None),
                                     };
-                                    if was_moved { self.store.lock().unwrap().persist(); }
+                                    if was_moved {
+                                        let mut st = self.store.lock().unwrap();
+                                        if let Some(trk) = moved_track {
+                                            compact_track_layers(&mut st.project, trk);
+                                        }
+                                        st.persist();
+                                    }
                                 }
                             }
                         });
@@ -1876,14 +2069,20 @@ impl VibeCutApp {
         match dm {
             DragMode::Move { track, id, orig_start, orig_layer, orig_starts, start_mouse, moved } => {
                 let dt = ((pos.x - start_mouse.x) / px) as f64;
-                if (pos.x - start_mouse.x).abs() > 2.0 || (pos.y - start_mouse.y).abs() > 6.0 { *moved = true; }
-                let mut st = self.store.lock().unwrap();
-                let mut new_layer = *orig_layer;
-                if self.multi_layer {
-                    for &(ltk, ll, lr) in lane_rects {
-                        if ltk == *track && pos.y >= lr.min.y && pos.y <= lr.max.y { new_layer = ll; break; }
-                    }
+                let did_move = (pos.x - start_mouse.x).abs() > 2.0 || (pos.y - start_mouse.y).abs() > 6.0;
+                if !did_move && !*moved {
+                    return;
                 }
+                let mut st = self.store.lock().unwrap();
+                if !*moved {
+                    st.snapshot_undo();
+                    *moved = true;
+                }
+                let new_layer = if self.multi_layer {
+                    pick_target_layer(*track, pos.y, *orig_layer, lane_rects)
+                } else {
+                    *orig_layer
+                };
                 let raw_start = (*orig_start + dt).max(0.0);
                 let dur = get_item_duration(&st.project, *track, id);
                 let (snapped, guide) = if self.snap_enabled {
@@ -2654,6 +2853,14 @@ fn font_picker_combo(ui: &mut Ui, id_salt: &str, current_id: &str, filter: &mut 
             ui.add_space(4.0);
             let kw = filter.trim().to_lowercase();
             egui::ScrollArea::vertical().max_height(250.0).show(ui, |ui| {
+                if !fonts.vietnamese.is_empty() {
+                    ui.label(RichText::new("VIỆT ĐẸP & CAPCUT").size(9.5).color(ACCENT));
+                    for f in &fonts.vietnamese {
+                        if !kw.is_empty() && !f.label.to_lowercase().contains(&kw) { continue; }
+                        if ui.selectable_label(current_id == f.id, &f.label).clicked() { picked = Some(f.id.clone()); }
+                    }
+                    ui.separator();
+                }
                 if !fonts.english.is_empty() {
                     ui.label(RichText::new("ENGLISH DISPLAY").size(9.5).color(ACCENT));
                     for f in &fonts.english {
@@ -3130,5 +3337,77 @@ fn apply_move_and_magnet(
         TrackKind::Lyrics => { push_track!(proj.lyrics_track); }
         TrackKind::Video => { push_track!(proj.video_track); }
         TrackKind::Audio => { push_track!(proj.audio_track); }
+    }
+}
+
+/// Choose the nearest lane of the same TrackKind by vertical center distance (eliminates 5px gap flicker
+/// and prevents snapping back to orig_layer when dragging past the bottom edge of the track).
+fn pick_target_layer(track: TrackKind, ptr_y: f32, fallback: usize, lane_rects: &[(TrackKind, usize, Rect)]) -> usize {
+    let mut best_layer = fallback;
+    let mut best_dist = f32::INFINITY;
+    for &(ltk, ll, lr) in lane_rects {
+        if ltk == track {
+            let d = (ptr_y - lr.center().y).abs();
+            if d < best_dist {
+                best_dist = d;
+                best_layer = ll;
+            }
+        }
+    }
+    best_layer
+}
+
+/// Collapse empty intermediate layers on a track after a multi-row drag ends (e.g., layers {0, 2} -> {0, 1}).
+fn compact_track_layers(proj: &mut Project, track: TrackKind) {
+    macro_rules! compact {
+        ($vec:expr) => {{
+            let mut used: Vec<usize> = $vec.iter().map(|c| c.layer).collect();
+            used.sort_unstable();
+            used.dedup();
+            for c in $vec.iter_mut() {
+                if let Some(new_idx) = used.iter().position(|&u| u == c.layer) {
+                    c.layer = new_idx;
+                }
+            }
+        }};
+    }
+    match track {
+        TrackKind::Lyrics => compact!(proj.lyrics_track),
+        TrackKind::Video => compact!(proj.video_track),
+        TrackKind::Audio => compact!(proj.audio_track),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn multi_layer_drag_picks_nearest_lane_and_compacts_cleanly() {
+        let lanes = vec![
+            (TrackKind::Lyrics, 0, Rect::from_min_size(Pos2::new(60.0, 25.0), Vec2::new(800.0, 36.0))),
+            (TrackKind::Lyrics, 1, Rect::from_min_size(Pos2::new(60.0, 66.0), Vec2::new(800.0, 36.0))),
+            (TrackKind::Video, 0, Rect::from_min_size(Pos2::new(60.0, 107.0), Vec2::new(800.0, 36.0))),
+        ];
+        // Inside T1
+        assert_eq!(pick_target_layer(TrackKind::Lyrics, 40.0, 0, &lanes), 0);
+        // Inside 5px gap closer to T2 -> transitions smoothly without snapping back to T1
+        assert_eq!(pick_target_layer(TrackKind::Lyrics, 65.0, 0, &lanes), 1);
+        // Dragged below T2 into V1 -> clamps cleanly to T2 (layer 1), never snaps back to 0!
+        assert_eq!(pick_target_layer(TrackKind::Lyrics, 130.0, 0, &lanes), 1);
+
+        // Test compaction removes empty middle row after moving clip
+        let mut proj = Project {
+            id: "p".into(), name: "t".into(),
+            settings: ProjectSettings { width: 960, height: 720, fps: 30, aspect: "4:3".into(), codec: None },
+            media: vec![], video_track: vec![], audio_track: vec![],
+            lyrics_track: vec![
+                { let mut c = make_simple_cue(0.0, 2.0, "A"); c.layer = 0; c },
+                { let mut c = make_simple_cue(2.0, 2.0, "B"); c.layer = 2; c },
+            ],
+        };
+        compact_track_layers(&mut proj, TrackKind::Lyrics);
+        assert_eq!(proj.lyrics_track[0].layer, 0);
+        assert_eq!(proj.lyrics_track[1].layer, 1);
     }
 }

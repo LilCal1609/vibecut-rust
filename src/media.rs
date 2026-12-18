@@ -381,7 +381,213 @@ impl ThumbnailCache {
     }
 }
 
-/// Apply fast native Rust video grading, flip, vignette, and transitions to RGBA frame in-place.
+#[derive(Debug, Clone, Copy)]
+pub struct VideoFilterInfo {
+    pub id: &'static str,
+    pub name: &'static str,
+    pub category: &'static str,
+    pub top_col: [u8; 3],
+    pub bot_col: [u8; 3],
+    pub badge_col: [u8; 3],
+}
+
+pub const VIDEO_FILTERS: &[VideoFilterInfo] = &[
+    VideoFilterInfo { id: "none", name: "Gốc", category: "Tất cả", top_col: [34, 34, 42], bot_col: [22, 22, 28], badge_col: [155, 160, 175] },
+    VideoFilterInfo { id: "teal_orange", name: "Teal & Orange", category: "Phim", top_col: [22, 92, 108], bot_col: [168, 86, 36], badge_col: [45, 210, 220] },
+    VideoFilterInfo { id: "kodak_film", name: "Kodak Film", category: "Phim", top_col: [112, 86, 52], bot_col: [48, 38, 34], badge_col: [242, 198, 118] },
+    VideoFilterInfo { id: "tokyo_night", name: "Tokyo Đêm", category: "Đêm", top_col: [26, 28, 76], bot_col: [118, 32, 94], badge_col: [195, 110, 255] },
+    VideoFilterInfo { id: "pastel_dream", name: "Pastel Mơ", category: "Mềm", top_col: [132, 106, 138], bot_col: [158, 122, 118], badge_col: [248, 188, 212] },
+    VideoFilterInfo { id: "moody_dark", name: "Đêm Moody", category: "Đêm", top_col: [34, 30, 28], bot_col: [18, 20, 26], badge_col: [190, 148, 108] },
+    VideoFilterInfo { id: "golden_hour", name: "Hoàng Hôn", category: "Mềm", top_col: [176, 108, 46], bot_col: [88, 46, 38], badge_col: [255, 192, 96] },
+    VideoFilterInfo { id: "fuji_velvia", name: "Fuji Tươi", category: "Phim", top_col: [26, 112, 92], bot_col: [56, 78, 122], badge_col: [72, 228, 178] },
+    VideoFilterInfo { id: "cyberpunk", name: "Cyberpunk", category: "Đêm", top_col: [18, 118, 138], bot_col: [154, 28, 112], badge_col: [0, 232, 245] },
+    VideoFilterInfo { id: "vintage_vhs", name: "VHS Cổ Điển", category: "Cổ điển", top_col: [68, 78, 62], bot_col: [92, 54, 68], badge_col: [232, 182, 118] },
+    VideoFilterInfo { id: "matte_fade", name: "Phim Matte", category: "Phim", top_col: [72, 74, 84], bot_col: [44, 46, 54], badge_col: [188, 194, 212] },
+    VideoFilterInfo { id: "cold_winter", name: "Xanh Lạnh", category: "Đêm", top_col: [36, 78, 124], bot_col: [22, 40, 68], badge_col: [122, 202, 255] },
+    VideoFilterInfo { id: "sakura_pink", name: "Hoa Anh Đào", category: "Mềm", top_col: [164, 96, 124], bot_col: [94, 66, 86], badge_col: [255, 168, 208] },
+    VideoFilterInfo { id: "bw_noir", name: "Đen Trắng Noir", category: "Cổ điển", top_col: [76, 76, 82], bot_col: [18, 18, 22], badge_col: [225, 225, 235] },
+    VideoFilterInfo { id: "warm_coffee", name: "Cà Phê Ấm", category: "Cổ điển", top_col: [106, 74, 50], bot_col: [46, 32, 24], badge_col: [218, 168, 118] },
+    VideoFilterInfo { id: "vivid_pop", name: "Sống Động", category: "Mềm", top_col: [42, 124, 152], bot_col: [148, 86, 48], badge_col: [92, 236, 212] },
+];
+
+pub fn video_filter_label(id: &str) -> &'static str {
+    VIDEO_FILTERS.iter().find(|f| f.id == id).map(|f| f.name).unwrap_or("Gốc")
+}
+
+#[inline]
+fn apply_color_filter_pixel(r: f32, g: f32, b: f32, filter_id: &str) -> (f32, f32, f32) {
+    let luma = (0.299 * r + 0.587 * g + 0.114 * b).clamp(0.0, 1.0);
+    let hi = (luma * 1.15 - 0.1).clamp(0.0, 1.0);
+    let sh = 1.0 - hi;
+    match filter_id {
+        "teal_orange" => {
+            // Cinema split-tone: teal shadows, warm orange highlights + gentle S-curve
+            let cr = ((r - 0.5) * 1.14 + 0.5) + 0.12 * hi - 0.08 * sh;
+            let cg = ((g - 0.5) * 1.10 + 0.5) + 0.03 * hi + 0.03 * sh;
+            let cb = ((b - 0.5) * 1.12 + 0.5) - 0.10 * hi + 0.11 * sh;
+            (cr, cg, cb)
+        }
+        "kodak_film" => {
+            // Warm Kodak Portra/Gold emulation with lifted warm matte blacks
+            let cr = (0.04 + r * 0.96) * 1.07 + 0.03 * hi;
+            let cg = (0.035 + g * 0.94) * 1.02;
+            let cb = (0.05 + b * 0.86) * 0.94;
+            (cr, cg, cb)
+        }
+        "tokyo_night" => {
+            // Cool indigo shadows, electric magenta/pink highlights
+            let cr = ((r - 0.5) * 1.16 + 0.5) + 0.11 * hi - 0.05 * sh;
+            let cg = ((g - 0.5) * 1.12 + 0.5) - 0.05 * hi + 0.02 * sh;
+            let cb = ((b - 0.5) * 1.18 + 0.5) + 0.08 * hi + 0.14 * sh;
+            (cr, cg, cb)
+        }
+        "pastel_dream" => {
+            // Airy lifted shadows, soft rose-cream tint, gentle contrast
+            let sr = luma + (r - luma) * 0.82;
+            let sg = luma + (g - luma) * 0.82;
+            let sb = luma + (b - luma) * 0.85;
+            (0.11 + sr * 0.88 + 0.04, 0.10 + sg * 0.86 + 0.01, 0.12 + sb * 0.86 + 0.03)
+        }
+        "moody_dark" => {
+            // Deep charcoal mood, muted cool tones, warm highlights
+            let sr = luma + (r - luma) * 0.78;
+            let sg = luma + (g - luma) * 0.76;
+            let sb = luma + (b - luma) * 0.74;
+            let cr = ((sr - 0.52) * 1.20 + 0.45) + 0.05 * hi;
+            let cg = ((sg - 0.52) * 1.18 + 0.44) + 0.01 * hi;
+            let cb = ((sb - 0.52) * 1.18 + 0.43) + 0.03 * sh;
+            (cr, cg, cb)
+        }
+        "golden_hour" => {
+            // Rich sunset amber glow
+            let cr = r * 1.15 + 0.07 * hi + 0.03;
+            let cg = g * 1.05 + 0.03 * hi + 0.01;
+            let cb = b * 0.84 - 0.03 * hi + 0.02 * sh;
+            (cr, cg, cb)
+        }
+        "fuji_velvia" => {
+            // Vibrant Fuji greens & skies, crisp punch
+            let sr = luma + (r - luma) * 1.24;
+            let sg = luma + (g - luma) * 1.28;
+            let sb = luma + (b - luma) * 1.22;
+            ((sr - 0.5) * 1.10 + 0.5, (sg - 0.5) * 1.12 + 0.51, (sb - 0.5) * 1.10 + 0.51)
+        }
+        "cyberpunk" => {
+            // Punchy neon cyan + hot magenta split
+            let sr = luma + (r - luma) * 1.32;
+            let sg = luma + (g - luma) * 1.18;
+            let sb = luma + (b - luma) * 1.35;
+            let cr = ((sr - 0.5) * 1.22 + 0.5) + 0.14 * hi - 0.10 * sh;
+            let cg = ((sg - 0.5) * 1.16 + 0.5) - 0.04 * hi + 0.09 * sh;
+            let cb = ((sb - 0.5) * 1.22 + 0.5) + 0.10 * hi + 0.14 * sh;
+            (cr, cg, cb)
+        }
+        "vintage_vhs" => {
+            // Faded greenish-warm analog tape look
+            let sr = luma + (r - luma) * 0.82;
+            let sg = luma + (g - luma) * 0.84;
+            let sb = luma + (b - luma) * 0.76;
+            (0.06 + sr * 0.94 + 0.02 * hi, 0.07 + sg * 0.92 + 0.03 * sh, 0.05 + sb * 0.88 + 0.02 * sh)
+        }
+        "matte_fade" => {
+            // Milky lifted blacks, soft indie film
+            let sr = luma + (r - luma) * 0.80;
+            let sg = luma + (g - luma) * 0.80;
+            let sb = luma + (b - luma) * 0.82;
+            (0.11 + sr * 0.83, 0.11 + sg * 0.83, 0.125 + sb * 0.82)
+        }
+        "cold_winter" => {
+            // Crisp glacier blue tones
+            let sr = luma + (r - luma) * 0.88;
+            let sg = luma + (g - luma) * 0.94;
+            let sb = luma + (b - luma) * 1.14;
+            (((sr - 0.5) * 1.12 + 0.49) * 0.91, ((sg - 0.5) * 1.12 + 0.50) * 1.00, ((sb - 0.5) * 1.14 + 0.52) * 1.12)
+        }
+        "sakura_pink" => {
+            // Delicate sakura rose-peach aesthetic
+            let sr = luma + (r - luma) * 0.92;
+            let sg = luma + (g - luma) * 0.88;
+            let sb = luma + (b - luma) * 0.94;
+            (0.06 + sr * 0.98 + 0.07 * hi, 0.04 + sg * 0.92 + 0.01 * hi, 0.07 + sb * 0.94 + 0.05 * hi)
+        }
+        "bw_noir" => {
+            // High-contrast velvety B&W silver film
+            let bw = ((luma - 0.48) * 1.38 + 0.48).clamp(0.0, 1.0);
+            (bw, bw, (bw * 1.02).min(1.0))
+        }
+        "warm_coffee" => {
+            // Espresso shadows, caramel highlights
+            let sr = luma + (r - luma) * 0.72;
+            let sg = luma + (g - luma) * 0.70;
+            let sb = luma + (b - luma) * 0.64;
+            (0.04 + sr * 1.06 + 0.05 * hi, 0.03 + sg * 0.96 + 0.02 * hi, 0.02 + sb * 0.80)
+        }
+        "vivid_pop" => {
+            // Crisp vibrant clarity
+            let sr = luma + (r - luma) * 1.34;
+            let sg = luma + (g - luma) * 1.34;
+            let sb = luma + (b - luma) * 1.34;
+            ((sr - 0.5) * 1.14 + 0.52, (sg - 0.5) * 1.14 + 0.52, (sb - 0.5) * 1.14 + 0.52)
+        }
+        _ => (r, g, b),
+    }
+}
+
+fn box_blur_rgba(rgba: &mut [u8], w: usize, h: usize, radius: usize) {
+    if radius == 0 || w == 0 || h == 0 {
+        return;
+    }
+    let rad = radius.min(14);
+    let mut tmp = vec![0u8; w * h * 4];
+    let win = (rad * 2 + 1) as u32;
+    for y in 0..h {
+        let row = y * w * 4;
+        let mut sr = 0u32; let mut sg = 0u32; let mut sb = 0u32;
+        for dx in -(rad as isize)..=(rad as isize) {
+            let sx = dx.clamp(0, w as isize - 1) as usize;
+            let o = row + sx * 4;
+            sr += rgba[o] as u32; sg += rgba[o + 1] as u32; sb += rgba[o + 2] as u32;
+        }
+        for x in 0..w {
+            let o = row + x * 4;
+            tmp[o] = (sr / win) as u8;
+            tmp[o + 1] = (sg / win) as u8;
+            tmp[o + 2] = (sb / win) as u8;
+            tmp[o + 3] = 255;
+            let sub_x = (x as isize - rad as isize).clamp(0, w as isize - 1) as usize;
+            let add_x = (x as isize + rad as isize + 1).clamp(0, w as isize - 1) as usize;
+            let os = row + sub_x * 4;
+            let oa = row + add_x * 4;
+            sr = sr + rgba[oa] as u32 - rgba[os] as u32;
+            sg = sg + rgba[oa + 1] as u32 - rgba[os + 1] as u32;
+            sb = sb + rgba[oa + 2] as u32 - rgba[os + 2] as u32;
+        }
+    }
+    for x in 0..w {
+        let mut sr = 0u32; let mut sg = 0u32; let mut sb = 0u32;
+        for dy in -(rad as isize)..=(rad as isize) {
+            let sy = dy.clamp(0, h as isize - 1) as usize;
+            let o = (sy * w + x) * 4;
+            sr += tmp[o] as u32; sg += tmp[o + 1] as u32; sb += tmp[o + 2] as u32;
+        }
+        for y in 0..h {
+            let o = (y * w + x) * 4;
+            rgba[o] = (sr / win) as u8;
+            rgba[o + 1] = (sg / win) as u8;
+            rgba[o + 2] = (sb / win) as u8;
+            rgba[o + 3] = 255;
+            let sub_y = (y as isize - rad as isize).clamp(0, h as isize - 1) as usize;
+            let add_y = (y as isize + rad as isize + 1).clamp(0, h as isize - 1) as usize;
+            let os = (sub_y * w + x) * 4;
+            let oa = (add_y * w + x) * 4;
+            sr = sr + tmp[oa] as u32 - tmp[os] as u32;
+            sg = sg + tmp[oa + 1] as u32 - tmp[os + 1] as u32;
+            sb = sb + tmp[oa + 2] as u32 - tmp[os + 2] as u32;
+        }
+    }
+}
+
+/// Apply fast native Rust video grading, studio color filters, blur, flip, vignette, and transitions to RGBA frame in-place.
 pub fn apply_video_fx_rgba(rgba: &mut [u8], w: usize, h: usize, clip: &VideoClip, rel_t: f64) {
     // Flip H / Flip V
     if clip.flip_h {
@@ -402,6 +608,32 @@ pub fn apply_video_fx_rgba(rgba: &mut [u8], w: usize, h: usize, clip: &VideoClip
         }
     }
 
+    if clip.blur > 0.35 {
+        let rad = (clip.blur * 0.65).round().clamp(1.0, 12.0) as usize;
+        box_blur_rgba(rgba, w, h, rad);
+    }
+
+    let filter_id = clip.filter.as_str();
+    let filter_amt = if filter_id != "none" && !filter_id.is_empty() {
+        (clip.filter_intensity as f32).clamp(0.0, 1.0)
+    } else {
+        0.0
+    };
+
+    // Subtle VHS chromatic shift when vintage_vhs filter is active
+    if filter_id == "vintage_vhs" && filter_amt > 0.05 && w > 8 {
+        let shift = ((3.0 * filter_amt).round() as usize).max(1);
+        for y in 0..h {
+            let row = y * w * 4;
+            for x in (shift..w).rev() {
+                rgba[row + x * 4] = rgba[row + (x - shift) * 4];
+            }
+            for x in 0..(w - shift) {
+                rgba[row + x * 4 + 2] = rgba[row + (x + shift) * 4 + 2];
+            }
+        }
+    }
+
     let br = clip.brightness as f32;
     let ct = clip.contrast as f32;
     let sat = clip.saturation as f32;
@@ -415,7 +647,8 @@ pub fn apply_video_fx_rgba(rgba: &mut [u8], w: usize, h: usize, clip: &VideoClip
     let kf = eval_keyframes(&clip.keyframes, rel_t);
     let op = (kf.opacity as f32 * fade_op).clamp(0.0, 1.0);
 
-    let need_color = br.abs() > 0.005 || (ct - 1.0).abs() > 0.005 || (sat - 1.0).abs() > 0.005
+    let need_color = filter_amt > 0.005
+        || br.abs() > 0.005 || (ct - 1.0).abs() > 0.005 || (sat - 1.0).abs() > 0.005
         || vig > 0.02 || op < 0.995 || flash_add > 0.5;
     if !need_color {
         return;
@@ -424,11 +657,13 @@ pub fn apply_video_fx_rgba(rgba: &mut [u8], w: usize, h: usize, clip: &VideoClip
     let hw = (w as f32) * 0.5;
     let hh = (h as f32) * 0.5;
     let inv_r2 = 1.0 / (hw * hw + hh * hh).max(1.0);
+    let is_vhs = filter_id == "vintage_vhs" && filter_amt > 0.05;
 
     for y in 0..h {
         let dy = y as f32 - hh;
         let dy2 = dy * dy;
         let row = y * w * 4;
+        let scanline = if is_vhs && (y % 3 == 0) { 1.0 - 0.10 * filter_amt } else { 1.0 };
         for x in 0..w {
             let off = row + x * 4;
             let mut r = rgba[off] as f32 / 255.0;
@@ -446,7 +681,14 @@ pub fn apply_video_fx_rgba(rgba: &mut [u8], w: usize, h: usize, clip: &VideoClip
                 b = luma + (b - luma) * sat;
             }
 
-            let mut mult = op;
+            if filter_amt > 0.005 {
+                let (fr, fg, fb) = apply_color_filter_pixel(r.clamp(0.0, 1.0), g.clamp(0.0, 1.0), b.clamp(0.0, 1.0), filter_id);
+                r += (fr - r) * filter_amt;
+                g += (fg - g) * filter_amt;
+                b += (fb - b) * filter_amt;
+            }
+
+            let mut mult = op * scanline;
             if vig > 0.02 {
                 let dx = x as f32 - hw;
                 let d2 = (dx * dx + dy2) * inv_r2;
@@ -1227,6 +1469,39 @@ mod tests {
             let buf = rodio::buffer::SamplesBuffer::new(2, 44100, samples);
             assert_eq!(buf.channels(), 2);
             assert_eq!(buf.sample_rate(), 44100);
+        }
+    }
+
+    #[test]
+    fn all_video_filters_transform_pixels_cleanly() {
+        let base_clip = VideoClip {
+            id: "v_test".into(), media_id: "m1".into(), label: "test".into(),
+            start: 0.0, duration: 5.0, in_point: 0.0, speed: 1.0, volume: 0.0, muted: true,
+            brightness: 0.0, contrast: 1.0, saturation: 1.0, vignette: 0.0, blur: 0.0,
+            rgb_glitch: 0.0, flip_h: false, flip_v: false, reverse: false, freeze: false,
+            blend_mode: "normal".into(), transition_in: "none".into(),
+            filter: "none".into(), filter_intensity: 0.9, layer: 0, keyframes: vec![],
+        };
+        let (w, h) = (32usize, 24usize);
+        let mut orig = vec![0u8; w * h * 4];
+        for y in 0..h {
+            for x in 0..w {
+                let o = (y * w + x) * 4;
+                orig[o] = (60 + x * 5) as u8;
+                orig[o + 1] = (90 + y * 4) as u8;
+                orig[o + 2] = (140 - x * 2) as u8;
+                orig[o + 3] = 255;
+            }
+        }
+        assert!(VIDEO_FILTERS.len() >= 16);
+        for f in VIDEO_FILTERS {
+            let mut buf = orig.clone();
+            let mut c = base_clip.clone();
+            c.filter = f.id.into();
+            apply_video_fx_rgba(&mut buf, w, h, &c, 0.5);
+            if f.id != "none" {
+                assert_ne!(buf, orig, "filter '{}' must visibly alter pixels", f.id);
+            }
         }
     }
 }

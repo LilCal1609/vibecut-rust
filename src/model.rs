@@ -24,6 +24,7 @@ fn def_height() -> u32 { 720 }
 fn def_fps() -> u32 { 30 }
 fn def_aspect() -> String { "4:3".to_string() }
 fn def_one_f64() -> f64 { 1.0 }
+fn def_filter_intensity() -> f64 { 0.85 }
 fn def_true() -> bool { true }
 fn def_normal() -> String { "normal".to_string() }
 fn def_none() -> String { "none".to_string() }
@@ -123,6 +124,10 @@ pub struct VideoClip {
     pub blend_mode: String,
     #[serde(default = "def_none")]
     pub transition_in: String,
+    #[serde(default = "def_none")]
+    pub filter: String,
+    #[serde(default = "def_filter_intensity")]
+    pub filter_intensity: f64,
     #[serde(default)]
     pub layer: usize,
     #[serde(default)]

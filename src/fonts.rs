@@ -41,6 +41,7 @@ pub const TEXT_EFFECTS: &[TextEffectInfo] = &[
 ];
 
 pub struct FontEngine {
+    pub vietnamese: Vec<FontEntry>,
     pub builtin: Vec<FontEntry>,
     pub english: Vec<FontEntry>,
     pub svn: Vec<FontEntry>,
@@ -83,15 +84,64 @@ impl FontEngine {
             ("en_oswald", "Oswald Bold · Editorial", "Oswald-Bold.ttf"),
         ];
 
+        let vn_soft_defs = [
+            // Soft Rounded & CapCut Signature (mềm mại, hiện đại, chuẩn CapCut)
+            ("cc_sans_med", "CapCut Sans Mềm · CapCut", "capcut_vn/CapCut Sans Text Medium.otf"),
+            ("cc_sans", "CapCut Sans · CapCut", "capcut_vn/CapCut Sans Text.otf"),
+            ("cc_sans_bold", "CapCut Sans Đậm · CapCut", "capcut_vn/CapCut Sans Text Bold.otf"),
+            ("vn_quicksand", "Quicksand · Bo tròn mềm", "vn_aesthetic/Quicksand-SemiBold.ttf"),
+            ("vn_nunito", "Nunito · Bo tròn mượt", "vn_aesthetic/Nunito-SemiBold.ttf"),
+            ("vn_baloo2", "Baloo 2 · Tròn dễ thương", "vn_aesthetic/Baloo2-SemiBold.ttf"),
+            ("vn_comfortaa", "Comfortaa · Tròn tối giản", "vn_aesthetic/Comfortaa-SemiBold.ttf"),
+            ("cc_coiny", "Coiny · CapCut Bầu bĩnh", "capcut_vn/Coiny.ttf"),
+            // Handwriting & Chill TikTok Lyric
+            ("vn_mali", "Mali · Viết tay cute", "vn_aesthetic/Mali-Medium.ttf"),
+            ("vn_mali_italic", "Mali Nghiêng · Viết tay mềm", "vn_aesthetic/Mali-SemiBoldItalic.ttf"),
+            ("vn_patrick", "Patrick Hand · Bút bi nhẹ", "vn_aesthetic/PatrickHand-Regular.ttf"),
+            ("vn_itim", "Itim · Bút lông tròn", "vn_aesthetic/Itim-Regular.ttf"),
+            ("vn_pangolin", "Pangolin · Viết tay chill", "vn_aesthetic/Pangolin-Regular.ttf"),
+            ("vn_sriracha", "Sriracha · Cọ mềm tự nhiên", "vn_aesthetic/Sriracha-Regular.ttf"),
+            ("cc_amatic", "Amatic SC · CapCut Nét mảnh", "capcut_vn/Amatic SC Bold.ttf"),
+            // Dreamy Script & Poetic Soft Serif
+            ("vn_merienda", "Merienda · Thư pháp mềm", "vn_aesthetic/Merienda-SemiBold.ttf"),
+            ("vn_pattaya", "Pattaya · Cọ mượt TikTok", "vn_aesthetic/Pattaya-Regular.ttf"),
+            ("vn_lobster", "Lobster · Retro uyển chuyển", "vn_aesthetic/Lobster-Regular.ttf"),
+            ("vn_lora_italic", "Lora Nghiêng · Thơ mộng", "vn_aesthetic/Lora-MediumItalic.ttf"),
+            ("vn_fraunces", "Fraunces Nghiêng · Cổ điển mềm", "vn_aesthetic/Fraunces-SemiBoldItalic.ttf"),
+            ("vn_philosopher", "Philosopher · Thanh thoát", "vn_aesthetic/Philosopher-Italic.ttf"),
+            // Modern Smooth & CapCut Editorial
+            ("vn_jakarta", "Plus Jakarta · Hiện đại mịn", "vn_aesthetic/PlusJakartaSans-SemiBold.ttf"),
+            ("vn_bricolage", "Bricolage · Đương đại mềm", "vn_aesthetic/BricolageGrotesque-SemiBold.ttf"),
+            ("cc_godia", "Godia · CapCut Mềm gọn", "capcut_vn/Godia SemiCondensed.ttf"),
+            ("cc_imbue", "Imbue · CapCut Cao thanh", "capcut_vn/Imbue 100pt Medium.ttf"),
+            ("cc_xanh_mono", "Xanh Mono · CapCut Retro", "capcut_vn/Xanh Mono Regular.ttf"),
+            ("cc_cabin", "Cabin · CapCut Nhẹ gọn", "capcut_vn/Cabin Condensed Regular.ttf"),
+            ("cc_ralewe", "ZT Neue Ralewe · CapCut Bìa", "capcut_vn/ZT Neue Ralewe Black Expanded.ttf"),
+            ("cc_sigmar", "Sigmar One · CapCut Nổi bật", "capcut_vn/Sigmar One Regular.ttf"),
+            ("cc_montserrat", "Montserrat · CapCut Hiện đại", "capcut_vn/Montserrat Bold.otf"),
+        ];
+
+        let mut vietnamese = Vec::new();
         let mut builtin = Vec::new();
         let mut english = Vec::new();
         let mut paths = HashMap::new();
 
+        for (id, label, rel_file) in vn_soft_defs {
+            let p = builtin_dir.join(rel_file);
+            if p.exists() {
+                paths.insert(id.to_string(), p.clone());
+                vietnamese.push(FontEntry { id: id.into(), label: label.into(), path: p, group: "VN" });
+            }
+        }
         for (id, label, file) in builtin_defs {
             let p = builtin_dir.join(file);
             if p.exists() {
                 paths.insert(id.to_string(), p.clone());
-                builtin.push(FontEntry { id: id.into(), label: label.into(), path: p, group: "VN/JP" });
+                builtin.push(FontEntry { id: id.into(), label: label.into(), path: p.clone(), group: "VN/JP" });
+                // Also surface our softest poetic builtins inside the curated Vietnamese tab
+                if matches!(id, "poetic_serif" | "charm" | "dancing" | "script") {
+                    vietnamese.push(FontEntry { id: id.into(), label: label.into(), path: p, group: "VN" });
+                }
             }
         }
         for (id, label, file) in english_defs {
@@ -133,7 +183,7 @@ impl FontEngine {
             }
         }
 
-        Self { builtin, english, svn, paths, cache: HashMap::new() }
+        Self { vietnamese, builtin, english, svn, paths, cache: HashMap::new() }
     }
 
     pub fn load_ui_vietnamese_font_bytes(&self) -> Option<Vec<u8>> {
@@ -160,8 +210,9 @@ impl FontEngine {
     }
 
     pub fn font_label<'a>(&'a self, id: &'a str) -> &'a str {
-        self.english
+        self.vietnamese
             .iter()
+            .chain(self.english.iter())
             .chain(self.builtin.iter())
             .chain(self.svn.iter())
             .find(|f| f.id == id)
