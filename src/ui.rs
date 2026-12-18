@@ -166,8 +166,9 @@ pub struct VibeCutApp {
 
     show_export_modal: bool,
     exp_name: String,
-    exp_quality: String,
+    exp_res: u32,
     exp_fps: u32,
+    exp_bitrate: f32,
     exp_codec: String,
     show_open_modal: bool,
     show_new_modal: bool,
@@ -243,8 +244,9 @@ impl VibeCutApp {
             snap_guide_t: None,
             show_export_modal: false,
             exp_name: init_name,
-            exp_quality: "720p".into(),
-            exp_fps: 30,
+            exp_res: 1080,
+            exp_fps: 60,
+            exp_bitrate: 20.0,
             exp_codec: "h264".into(),
             show_open_modal: false,
             show_new_modal: false,
@@ -1749,44 +1751,118 @@ impl VibeCutApp {
 
     fn ui_modals(&mut self, ctx: &egui::Context) {
         if self.show_export_modal {
+            let (proj_w, proj_h, total_dur) = {
+                let st = self.store.lock().unwrap();
+                (st.project.settings.width, st.project.settings.height, st.total_duration())
+            };
+            let aspect = proj_w as f64 / (proj_h.max(1) as f64);
+            let q = (self.exp_res.clamp(480, 2160) / 2) * 2;
+            let (out_w, out_h) = if aspect >= 1.0 {
+                ((((q as f64 * aspect) / 2.0).round() as u32) * 2, q)
+            } else {
+                (q, (((q as f64 / aspect) / 2.0).round() as u32) * 2)
+            };
+            let est_mb = (total_dur * (self.exp_bitrate as f64 + 0.192) / 8.0).max(0.1);
+
             egui::Window::new("Xuất Video")
                 .collapsible(false)
                 .resizable(false)
                 .anchor(Align2::CENTER_CENTER, Vec2::ZERO)
                 .show(ctx, |ui| {
-                    ui.set_min_width(300.0);
-                    ui.horizontal(|ui| { ui.label(RichText::new("Tên file").color(TEXT_SEC)); ui.text_edit_singleline(&mut self.exp_name); });
-                    ui.add_space(6.0);
+                    ui.set_min_width(370.0);
+
+                    // Filename
                     ui.horizontal(|ui| {
-                        ui.label(RichText::new("Độ phân giải").color(TEXT_SEC));
-                        egui::ComboBox::from_id_salt("exp_q").selected_text(&self.exp_quality).show_ui(ui, |ui| {
-                            for (v, l) in [("720p", "720p HD"), ("1080p", "1080p Full HD"), ("4k", "4K UHD (2160p)")] {
-                                if ui.selectable_label(self.exp_quality == v, l).clicked() { self.exp_quality = v.into(); }
-                            }
+                        ui.label(RichText::new("Tên file").size(11.5).color(TEXT_SEC));
+                        ui.add(egui::TextEdit::singleline(&mut self.exp_name).desired_width(f32::INFINITY));
+                    });
+                    hairline_sep(ui);
+
+                    // 1. Resolution: Presets (1080p / 2K / 4K) + Custom Slider
+                    ui.horizontal(|ui| {
+                        ui.label(RichText::new("Độ phân giải").size(11.5).color(TEXT_SEC));
+                        ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                            ui.label(RichText::new(format!("{} × {} ({}p)", out_w, out_h, q)).size(11.5).color(ACCENT));
                         });
                     });
-                    ui.add_space(6.0);
+                    ui.add_space(4.0);
                     ui.horizontal(|ui| {
-                        ui.label(RichText::new("FPS").color(TEXT_SEC));
-                        ui.selectable_value(&mut self.exp_fps, 30, "30");
-                        ui.selectable_value(&mut self.exp_fps, 60, "60");
-                        ui.add_space(10.0);
-                        ui.label(RichText::new("Codec").color(TEXT_SEC));
-                        ui.selectable_value(&mut self.exp_codec, "h264".into(), "H.264");
-                        ui.selectable_value(&mut self.exp_codec, "hevc".into(), "HEVC");
+                        for (val, lbl) in [(720, "720p"), (1080, "1080p"), (1440, "2K"), (2160, "4K")] {
+                            if style_toggle(ui, lbl, self.exp_res == val) { self.exp_res = val; }
+                        }
                     });
+                    ui.add_space(3.0);
+                    ui.spacing_mut().slider_width = 270.0;
+                    if ui.add(egui::Slider::new(&mut self.exp_res, 480..=2160).step_by(2.0).suffix("p")).changed() {
+                        self.exp_res = (self.exp_res / 2) * 2;
+                    }
+
+                    hairline_sep(ui);
+
+                    // 2. Frame Rate: Presets (24 / 30 / 60 fps) + Custom Slider
+                    ui.horizontal(|ui| {
+                        ui.label(RichText::new("Tốc độ khung hình").size(11.5).color(TEXT_SEC));
+                        ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                            ui.label(RichText::new(format!("{} fps", self.exp_fps)).size(11.5).color(ACCENT));
+                        });
+                    });
+                    ui.add_space(4.0);
+                    ui.horizontal(|ui| {
+                        for (val, lbl) in [(24, "24 fps"), (30, "30 fps"), (60, "60 fps")] {
+                            if style_toggle(ui, lbl, self.exp_fps == val) { self.exp_fps = val; }
+                        }
+                    });
+                    ui.add_space(3.0);
+                    ui.add(egui::Slider::new(&mut self.exp_fps, 15..=120).suffix(" fps"));
+
+                    hairline_sep(ui);
+
+                    // 3. Bitrate: Presets (10 / 20 / 50 / 100 Mbps) + Custom Slider
+                    ui.horizontal(|ui| {
+                        ui.label(RichText::new("Tốc độ bit (Bitrate)").size(11.5).color(TEXT_SEC));
+                        ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                            ui.label(RichText::new(format!("{:.0} Mbps", self.exp_bitrate)).size(11.5).color(ACCENT));
+                        });
+                    });
+                    ui.add_space(4.0);
+                    ui.horizontal(|ui| {
+                        for (val, lbl) in [(10.0_f32, "10 Mbps"), (20.0, "20 Mbps"), (50.0, "50 Mbps"), (100.0, "100 Mbps")] {
+                            if style_toggle(ui, lbl, (self.exp_bitrate - val).abs() < 0.5) { self.exp_bitrate = val; }
+                        }
+                    });
+                    ui.add_space(3.0);
+                    ui.add(egui::Slider::new(&mut self.exp_bitrate, 2.0..=150.0).step_by(1.0).suffix(" Mbps"));
+
+                    hairline_sep(ui);
+
+                    // 4. Codec + Live Estimated File Size
+                    ui.horizontal(|ui| {
+                        ui.label(RichText::new("Codec").size(11.5).color(TEXT_SEC));
+                        if style_toggle(ui, "H.264", self.exp_codec == "h264") { self.exp_codec = "h264".into(); }
+                        if style_toggle(ui, "HEVC (H.265)", self.exp_codec == "hevc") { self.exp_codec = "hevc".into(); }
+                        ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                            ui.label(RichText::new(format!("Ước tính ~{:.1} MB", est_mb)).size(11.0).color(TEXT_SEC));
+                        });
+                    });
+
                     ui.add_space(12.0);
                     ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                        if ui.add(egui::Button::new(RichText::new("Xuất MP4").color(Color32::from_rgb(10, 14, 16)).strong()).fill(ACCENT).stroke(Stroke::NONE)).clicked() {
+                        let go = egui::Button::new(RichText::new("Xuất MP4").color(Color32::from_rgb(10, 14, 16)).strong())
+                            .fill(ACCENT)
+                            .stroke(Stroke::NONE)
+                            .min_size(Vec2::new(86.0, 28.0));
+                        if ui.add(go).clicked() {
                             let res = spawn_export_job(
                                 Arc::clone(&self.store), self.builtin_fonts_dir.clone(), self.svn_fonts_dir.clone(),
-                                self.exp_name.clone(), self.exp_quality.clone(), self.exp_fps, self.exp_codec.clone(),
+                                self.exp_name.clone(), self.exp_res, self.exp_fps, self.exp_bitrate, self.exp_codec.clone(),
                                 Arc::clone(&self.repaint_ctx),
                             );
                             if let Err(e) = res { self.store.lock().unwrap().set_toast(e, false); }
                             self.show_export_modal = false;
                         }
-                        if ui.button("Hủy").clicked() { self.show_export_modal = false; }
+                        if ui.add(egui::Button::new("Hủy").min_size(Vec2::new(60.0, 28.0))).clicked() {
+                            self.show_export_modal = false;
+                        }
                     });
                 });
         }

@@ -661,14 +661,16 @@ pub fn render_preview_frame_png(project: &Project, fonts: &mut FontEngine, time:
     Ok(())
 }
 
-/// Native Rust + FFmpeg MP4 Export (720p / 1080p / 4K, 30 / 60fps, H.264 / HEVC)
+/// Native Rust + FFmpeg MP4 Export (custom resolution 480p-4K, 15-120fps, 2-150Mbps, H.264/HEVC)
+#[allow(clippy::too_many_arguments)]
 pub fn spawn_export_job(
     store: Arc<Mutex<ProjectStore>>,
     builtin_fonts_dir: PathBuf,
     svn_fonts_dir: PathBuf,
     output_name: String,
-    quality: String,
+    target_res: u32,
     fps: u32,
+    bitrate_mbps: f32,
     codec: String,
     repaint_ctx: Arc<Mutex<Option<egui::Context>>>,
 ) -> Result<PathBuf, String> {
@@ -688,11 +690,7 @@ pub fn spawn_export_job(
         (st.project.clone(), st.exports_dir.clone())
     };
 
-    let q_scale: u32 = match quality.as_str() {
-        "4k" => 2160,
-        "1080p" => 1080,
-        _ => 720,
-    };
+    let q_scale = (target_res.clamp(480, 2160) / 2) * 2;
     let aspect = proj.settings.width as f64 / (proj.settings.height.max(1) as f64);
     if aspect >= 1.0 {
         proj.settings.height = q_scale;
@@ -701,7 +699,8 @@ pub fn spawn_export_job(
         proj.settings.width = q_scale;
         proj.settings.height = (((q_scale as f64 / aspect) / 2.0).round() as u32) * 2;
     }
-    proj.settings.fps = fps;
+    proj.settings.fps = fps.clamp(15, 120);
+    let br_mbps = bitrate_mbps.clamp(2.0, 150.0);
 
     let safe_name: String = output_name
         .chars()
@@ -712,14 +711,17 @@ pub fn spawn_export_job(
         .map(|d| d.as_secs())
         .unwrap_or(0);
     let out_path = exports_dir.join(format!(
-        "{}_{}.mp4",
+        "{}_{}p_{}fps_{}Mbps_{}.mp4",
         if safe_name.is_empty() { "VibeCut" } else { &safe_name },
+        q_scale,
+        proj.settings.fps,
+        br_mbps.round() as u32,
         ts
     ));
     let out_ret = out_path.clone();
 
     thread::spawn(move || {
-        let res = run_native_export(&proj, &builtin_fonts_dir, &svn_fonts_dir, &out_path, &codec, &store, &repaint_ctx);
+        let res = run_native_export(&proj, &builtin_fonts_dir, &svn_fonts_dir, &out_path, br_mbps, &codec, &store, &repaint_ctx);
         let mut st = store.lock().unwrap();
         match res {
             Ok(()) => {
@@ -753,11 +755,13 @@ pub fn spawn_export_job(
     Ok(out_ret)
 }
 
+#[allow(clippy::too_many_arguments)]
 fn run_native_export(
     proj: &Project,
     builtin_fonts_dir: &Path,
     svn_fonts_dir: &Path,
     out_path: &Path,
+    bitrate_mbps: f32,
     codec: &str,
     store: &Arc<Mutex<ProjectStore>>,
     repaint_ctx: &Arc<Mutex<Option<egui::Context>>>,
@@ -765,7 +769,7 @@ fn run_native_export(
     let ff = ffmpeg_bin();
     let w = proj.settings.width as usize;
     let h = proj.settings.height as usize;
-    let fps = proj.settings.fps.max(24);
+    let fps = proj.settings.fps.clamp(15, 120);
     let mut total_dur = 2.0_f64;
     for c in &proj.video_track { total_dur = total_dur.max(c.start + c.duration); }
     for c in &proj.audio_track { total_dur = total_dur.max(c.start + c.duration); }
@@ -775,7 +779,7 @@ fn run_native_export(
     {
         let mut st = store.lock().unwrap();
         st.export_state.total = total_frames;
-        st.export_state.status = format!("Đang dựng nền Video & Audio ({}x{} {}fps)...", w, h, fps);
+        st.export_state.status = format!("Đang dựng Video ({}x{} · {}fps · {:.0}Mbps)...", w, h, fps, bitrate_mbps);
     }
 
     // Step 1: Build base video + audio via FFmpeg (supports reverse, blur, rgbGlitch, freeze, audioFx!)
@@ -791,6 +795,9 @@ fn run_native_export(
         .map_err(|e| format!("Không mở được FFmpeg decoder: {}", e))?;
 
     let vcodec = if codec == "hevc" { "libx265" } else { "libx264" };
+    let bv = format!("{}k", (bitrate_mbps * 1000.0).round() as u32);
+    let maxr = format!("{}k", (bitrate_mbps * 1250.0).round() as u32);
+    let bufsz = format!("{}k", (bitrate_mbps * 2000.0).round() as u32);
     let mut enc_args: Vec<String> = vec![
         "-loglevel".into(), "error".into(), "-y".into(),
         "-f".into(), "rawvideo".into(), "-pix_fmt".into(), "rgba".into(),
@@ -802,7 +809,9 @@ fn run_native_export(
         "-map".into(), "1:a:0?".into(),
         "-c:v".into(), vcodec.into(),
         "-preset".into(), "fast".into(),
-        "-crf".into(), if codec == "hevc" { "22" } else { "18" }.into(),
+        "-b:v".into(), bv,
+        "-maxrate".into(), maxr,
+        "-bufsize".into(), bufsz,
         "-pix_fmt".into(), "yuv420p".into(),
         "-c:a".into(), "aac".into(), "-b:a".into(), "192k".into(),
         "-movflags".into(), "+faststart".into(),

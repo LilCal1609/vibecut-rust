@@ -191,16 +191,25 @@ fn handle_ipc_request(
         }
         ("POST", "/api/export") => {
             let out_name = body.get("outputName").and_then(|v| v.as_str()).unwrap_or("VibeCut_Rust").to_string();
-            let quality = body.get("quality").and_then(|v| v.as_str()).unwrap_or("720p").to_string();
-            let fps = body.get("fps").and_then(|v| v.as_u64()).unwrap_or(30) as u32;
+            let target_res = body.get("resolution").and_then(|v| v.as_u64()).map(|n| n as u32).unwrap_or_else(|| {
+                match body.get("quality").and_then(|v| v.as_str()).unwrap_or("1080p").to_lowercase().as_str() {
+                    "4k" | "2160p" => 2160,
+                    "2k" | "1440p" => 1440,
+                    "720p" => 720,
+                    _ => 1080,
+                }
+            });
+            let fps = body.get("fps").and_then(|v| v.as_u64()).unwrap_or(60) as u32;
+            let bitrate_mbps = body.get("bitrateMbps").and_then(|v| v.as_f64()).unwrap_or(20.0) as f32;
             let codec = body.get("codec").and_then(|v| v.as_str()).unwrap_or("h264").to_string();
             match spawn_export_job(
                 Arc::clone(store),
                 builtin_fonts_dir.clone(),
                 svn_fonts_dir.clone(),
                 out_name,
-                quality,
+                target_res,
                 fps,
+                bitrate_mbps,
                 codec,
                 Arc::clone(repaint_ctx),
             ) {
