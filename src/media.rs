@@ -334,6 +334,53 @@ pub fn decode_single_frame_rgba(ff: &str, path: &str, src_t: f64, width: usize, 
     }
 }
 
+/// Asynchronous 160x90 video thumbnail cache for Media Bin cards (zero UI blocking)
+pub struct ThumbnailCache {
+    frames: Arc<Mutex<HashMap<String, Vec<u8>>>>,
+    loading: Arc<Mutex<HashMap<String, bool>>>,
+}
+
+impl ThumbnailCache {
+    pub fn new() -> Self {
+        Self {
+            frames: Arc::new(Mutex::new(HashMap::new())),
+            loading: Arc::new(Mutex::new(HashMap::new())),
+        }
+    }
+
+    pub fn request(&self, media_id: &str, path: &str, repaint_ctx: &Arc<Mutex<Option<egui::Context>>>) {
+        if self.frames.lock().unwrap().contains_key(media_id) {
+            return;
+        }
+        {
+            let mut ld = self.loading.lock().unwrap();
+            if ld.contains_key(media_id) {
+                return;
+            }
+            ld.insert(media_id.to_string(), true);
+        }
+        let mid = media_id.to_string();
+        let p = path.to_string();
+        let map = Arc::clone(&self.frames);
+        let ctx_bg = Arc::clone(repaint_ctx);
+        thread::spawn(move || {
+            let ff = ffmpeg_bin();
+            if let Some(rgba) = decode_single_frame_rgba(&ff, &p, 0.5, 160, 90)
+                .or_else(|| decode_single_frame_rgba(&ff, &p, 0.0, 160, 90))
+            {
+                map.lock().unwrap().insert(mid, rgba);
+                if let Some(ref c) = *ctx_bg.lock().unwrap() {
+                    c.request_repaint();
+                }
+            }
+        });
+    }
+
+    pub fn take_ready(&self, media_id: &str) -> Option<Vec<u8>> {
+        self.frames.lock().unwrap().get(media_id).cloned()
+    }
+}
+
 /// Apply fast native Rust video grading, flip, vignette, and transitions to RGBA frame in-place.
 pub fn apply_video_fx_rgba(rgba: &mut [u8], w: usize, h: usize, clip: &VideoClip, rel_t: f64) {
     // Flip H / Flip V

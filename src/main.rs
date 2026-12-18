@@ -86,9 +86,9 @@ fn main() -> eframe::Result<()> {
 
     let options = eframe::NativeOptions {
         viewport: egui::ViewportBuilder::default()
-            .with_title("VibeCut Studio — Native Rust GPU (wgpu)")
-            .with_inner_size([1440.0, 860.0])
-            .with_min_inner_size([1024.0, 680.0]),
+            .with_title("VibeCut Studio")
+            .with_inner_size([1280.0, 760.0])
+            .with_min_inner_size([1000.0, 640.0]),
         renderer: eframe::Renderer::Wgpu,
         ..Default::default()
     };
