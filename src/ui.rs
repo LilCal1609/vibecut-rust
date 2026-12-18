@@ -1,8 +1,8 @@
 use crate::fonts::{FontEngine, TEXT_EFFECTS};
 use crate::media::{
-    adb_list_phone_videos, adb_pull_phone_video, apply_video_fx_rgba, hidden_cmd, probe_media,
-    spawn_export_job, spawn_self_update, video_filter_label, video_source_time, AudioEngine,
-    PhoneVideo, ThumbnailCache, VideoDecoder, VIDEO_FILTERS,
+    adb_list_phone_videos, adb_pull_phone_video, apply_video_fx_rgba, hidden_cmd,
+    list_available_drives, probe_media, spawn_export_job, spawn_self_update, video_filter_label,
+    video_source_time, AudioEngine, PhoneVideo, ThumbnailCache, VideoDecoder, VIDEO_FILTERS,
 };
 use crate::model::{
     aspect_dims, clamp_f64, default_token, eval_keyframes, export_srt, make_simple_cue,
@@ -321,10 +321,13 @@ pub struct VibeCutApp {
 
     show_export_modal: bool,
     exp_name: String,
+    exp_dir: PathBuf,
     exp_res: u32,
     exp_fps: u32,
     exp_bitrate: f32,
     exp_codec: String,
+    exp_smart_vbr: bool,
+    available_drives: Vec<String>,
     show_open_modal: bool,
     show_new_modal: bool,
     new_proj_name: String,
@@ -363,7 +366,11 @@ impl VibeCutApp {
         let decoder = VideoDecoder::new(Arc::clone(&repaint_ctx));
         let audio = AudioEngine::new(cache_dir);
         let thumbs = ThumbnailCache::new();
-        let init_name = store.lock().unwrap().project.name.clone();
+        let (init_name, init_exp_dir) = {
+            let st = store.lock().unwrap();
+            (st.project.name.clone(), st.exports_dir.clone())
+        };
+        let available_drives = list_available_drives();
 
         Self {
             store,
@@ -411,10 +418,13 @@ impl VibeCutApp {
             was_os_fullscreen_before_player: false,
             show_export_modal: false,
             exp_name: init_name,
+            exp_dir: init_exp_dir,
             exp_res: 1080,
             exp_fps: 60,
-            exp_bitrate: 20.0,
+            exp_bitrate: 12.0,
             exp_codec: "h264".into(),
+            exp_smart_vbr: true,
+            available_drives,
             show_open_modal: false,
             show_new_modal: false,
             new_proj_name: "Dự án mới".into(),
@@ -1059,7 +1069,11 @@ impl VibeCutApp {
                             ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                                 // Signature CapCut Luminous Export CTA
                                 if attach_tooltip(primary_cta_btn(ui, "Xuất", 64.0, 24.0), "Xuất video MP4 (1080p / 2K / 4K)").clicked() {
-                                    self.exp_name = self.store.lock().unwrap().project.name.clone();
+                                    let st = self.store.lock().unwrap();
+                                    self.exp_name = st.project.name.clone();
+                                    self.exp_dir = st.exports_dir.clone();
+                                    drop(st);
+                                    self.available_drives = list_available_drives();
                                     self.show_export_modal = true;
                                 }
 
@@ -3031,18 +3045,55 @@ impl VibeCutApp {
             } else {
                 (q, (((q as f64 / aspect) / 2.0).round() as u32) * 2)
             };
-            let est_mb = (total_dur * (self.exp_bitrate as f64 + 0.192) / 8.0).max(0.1);
+            let vbr_factor = if self.exp_smart_vbr { 0.48 } else { 1.0 };
+            let codec_factor = if self.exp_codec == "hevc" { 0.72 } else { 1.0 };
+            let est_mb = (total_dur * (self.exp_bitrate as f64 * vbr_factor * codec_factor + 0.192) / 8.0).max(0.1);
 
             egui::Window::new("Xuất Video")
                 .collapsible(false)
                 .resizable(false)
                 .anchor(Align2::CENTER_CENTER, Vec2::ZERO)
                 .show(ctx, |ui| {
-                    ui.set_min_width(380.0);
+                    ui.set_min_width(400.0);
                     ui.horizontal(|ui| {
                         ui.label(RichText::new("Tên file").size(11.5).color(TEXT_SEC));
                         ui.add(egui::TextEdit::singleline(&mut self.exp_name).desired_width(f32::INFINITY));
                     });
+                    ui.add_space(6.0);
+
+                    // Drive & Export Folder Picker
+                    ui.horizontal(|ui| {
+                        ui.label(RichText::new("Lưu vào").size(11.5).color(TEXT_SEC));
+                        let cur_dir_str = self.exp_dir.to_string_lossy().to_uppercase();
+                        for drv in self.available_drives.clone() {
+                            let active = cur_dir_str.starts_with(&drv.to_uppercase());
+                            let lbl = drv.trim_end_matches('\\');
+                            if style_toggle(ui, lbl, active) {
+                                self.exp_dir = PathBuf::from(&drv).join("VibeCut_Exports");
+                            }
+                        }
+                        ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                            if attach_tooltip(ui.small_button("Chọn thư mục..."), "Chọn thư mục bất kỳ trên ổ đĩa").clicked() {
+                                let mut dlg = rfd::FileDialog::new();
+                                if self.exp_dir.exists() {
+                                    dlg = dlg.set_directory(&self.exp_dir);
+                                }
+                                if let Some(picked) = dlg.pick_folder() {
+                                    self.exp_dir = picked;
+                                }
+                            }
+                        });
+                    });
+                    ui.add_space(2.0);
+                    ui.add(
+                        egui::Label::new(
+                            RichText::new(self.exp_dir.to_string_lossy().as_ref())
+                                .size(10.0)
+                                .color(TEXT_MUT)
+                                .monospace(),
+                        )
+                        .truncate(),
+                    );
                     hairline_sep(ui);
 
                     ui.horizontal(|ui| {
@@ -3059,7 +3110,7 @@ impl VibeCutApp {
                     });
                     ui.add_space(4.0);
                     let mut res_f = self.exp_res as f64;
-                    if slim_track_slider(ui, &mut res_f, 480.0..=2160.0, 360.0).changed() {
+                    if slim_track_slider(ui, &mut res_f, 480.0..=2160.0, 380.0).changed() {
                         self.exp_res = (((res_f.round() as u32) / 2) * 2).clamp(480, 2160);
                     }
 
@@ -3079,27 +3130,27 @@ impl VibeCutApp {
                     });
                     ui.add_space(4.0);
                     let mut fps_f = self.exp_fps as f64;
-                    if slim_track_slider(ui, &mut fps_f, 15.0..=120.0, 360.0).changed() {
+                    if slim_track_slider(ui, &mut fps_f, 15.0..=120.0, 380.0).changed() {
                         self.exp_fps = (fps_f.round() as u32).clamp(15, 120);
                     }
 
                     hairline_sep(ui);
 
                     ui.horizontal(|ui| {
-                        ui.label(RichText::new("Tốc độ bit (Bitrate)").size(11.5).color(TEXT_SEC));
+                        ui.label(RichText::new(if self.exp_smart_vbr { "Trần Bitrate (VBR)" } else { "Bitrate cố định" }).size(11.5).color(TEXT_SEC));
                         ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                             ui.label(RichText::new(format!("{:.0} Mbps", self.exp_bitrate)).size(11.5).color(ACCENT));
                         });
                     });
                     ui.add_space(4.0);
                     ui.horizontal(|ui| {
-                        for (val, lbl) in [(10.0_f32, "10 Mbps"), (20.0, "20 Mbps"), (50.0, "50 Mbps"), (100.0, "100 Mbps")] {
+                        for (val, lbl) in [(8.0_f32, "8 Mbps"), (12.0, "12 Mbps"), (20.0, "20 Mbps"), (50.0, "50 Mbps")] {
                             if style_toggle(ui, lbl, (self.exp_bitrate - val).abs() < 0.5) { self.exp_bitrate = val; }
                         }
                     });
                     ui.add_space(4.0);
                     let mut br_f = self.exp_bitrate as f64;
-                    if slim_track_slider(ui, &mut br_f, 2.0..=150.0, 360.0).changed() {
+                    if slim_track_slider(ui, &mut br_f, 2.0..=150.0, 380.0).changed() {
                         self.exp_bitrate = br_f.round().clamp(2.0, 150.0) as f32;
                     }
 
@@ -3108,19 +3159,29 @@ impl VibeCutApp {
                     ui.horizontal(|ui| {
                         ui.label(RichText::new("Codec").size(11.5).color(TEXT_SEC));
                         if style_toggle(ui, "H.264", self.exp_codec == "h264") { self.exp_codec = "h264".into(); }
-                        if style_toggle(ui, "HEVC (H.265)", self.exp_codec == "hevc") { self.exp_codec = "hevc".into(); }
+                        if style_toggle(ui, "HEVC (Nhẹ hơn)", self.exp_codec == "hevc") { self.exp_codec = "hevc".into(); }
                         ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                            ui.label(RichText::new(format!("~{:.1} MB", est_mb)).size(11.0).color(TEXT_SEC));
+                            ui.label(RichText::new(format!("~{:.1} MB", est_mb)).size(11.0).color(ACCENT));
                         });
+                    });
+                    ui.add_space(5.0);
+                    ui.horizontal(|ui| {
+                        if style_toggle(ui, "Nhẹ & Nét (VBR thông minh)", self.exp_smart_vbr) {
+                            self.exp_smart_vbr = true;
+                        }
+                        if style_toggle(ui, "Bitrate cố định (CBR)", !self.exp_smart_vbr) {
+                            self.exp_smart_vbr = false;
+                        }
                     });
 
                     ui.add_space(12.0);
                     ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                        if primary_cta_btn(ui, "Xuất MP4", 90.0, 28.0).clicked() {
+                        if primary_cta_btn(ui, "Xuất MP4", 96.0, 28.0).clicked() {
                             let res = spawn_export_job(
                                 Arc::clone(&self.store), self.builtin_fonts_dir.clone(), self.svn_fonts_dir.clone(),
-                                self.exp_name.clone(), self.exp_res, self.exp_fps, self.exp_bitrate, self.exp_codec.clone(),
-                                Arc::clone(&self.repaint_ctx),
+                                self.exp_name.clone(), Some(self.exp_dir.clone()),
+                                self.exp_res, self.exp_fps, self.exp_bitrate, self.exp_codec.clone(),
+                                self.exp_smart_vbr, Arc::clone(&self.repaint_ctx),
                             );
                             if let Err(e) = res { self.store.lock().unwrap().set_toast(e, false); }
                             self.show_export_modal = false;

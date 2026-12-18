@@ -7,9 +7,162 @@ use std::io::{Read, Seek, SeekFrom, Write};
 use std::path::{Path, PathBuf};
 use std::process::{Child, Command, Stdio};
 use std::sync::atomic::{AtomicBool, Ordering};
-use std::sync::{Arc, Mutex};
+use std::sync::mpsc;
+use std::sync::{Arc, Mutex, OnceLock};
 use std::thread;
 use std::time::{Duration, Instant};
+
+static HW_H264_ENC: OnceLock<(&'static str, &'static str)> = OnceLock::new();
+static HW_HEVC_ENC: OnceLock<(&'static str, &'static str)> = OnceLock::new();
+
+/// List available filesystem drive roots on Windows (e.g. ["C:\\", "D:\\", "E:\\"]).
+pub fn list_available_drives() -> Vec<String> {
+    #[cfg(windows)]
+    {
+        let mut drives = Vec::new();
+        for b in b'A'..=b'Z' {
+            let root = format!("{}:\\", b as char);
+            if Path::new(&root).exists() {
+                drives.push(root);
+            }
+        }
+        drives
+    }
+    #[cfg(not(windows))]
+    {
+        vec!["/".into()]
+    }
+}
+
+fn probe_encoder_works(ff: &str, enc: &str) -> bool {
+    hidden_cmd(ff)
+        .args([
+            "-hide_banner", "-loglevel", "error",
+            "-f", "lavfi", "-i", "color=c=black:s=256x256:d=0.05",
+            "-frames:v", "2",
+            "-pix_fmt", "nv12",
+            "-c:v", enc,
+            "-f", "null", "-",
+        ])
+        .stdout(Stdio::null())
+        .stderr(Stdio::null())
+        .status()
+        .map(|s| s.success())
+        .unwrap_or(false)
+}
+
+/// Auto-detect fastest working GPU hardware encoder (NVENC -> QSV -> AMF -> CPU fallback), cached per session.
+pub fn detect_hw_encoder(ff: &str, codec: &str) -> (&'static str, &'static str) {
+    if codec == "hevc" {
+        *HW_HEVC_ENC.get_or_init(|| {
+            for (enc, tag) in [("hevc_nvenc", "GPU NVENC"), ("hevc_qsv", "GPU QSV"), ("hevc_amf", "GPU AMF")] {
+                if probe_encoder_works(ff, enc) {
+                    return (enc, tag);
+                }
+            }
+            ("libx265", "CPU x265")
+        })
+    } else {
+        *HW_H264_ENC.get_or_init(|| {
+            for (enc, tag) in [("h264_nvenc", "GPU NVENC"), ("h264_qsv", "GPU QSV"), ("h264_amf", "GPU AMF")] {
+                if probe_encoder_works(ff, enc) {
+                    return (enc, tag);
+                }
+            }
+            ("libx264", "CPU x264")
+        })
+    }
+}
+
+pub fn build_encoder_args(
+    vcodec: &str,
+    w: usize,
+    h: usize,
+    fps: u32,
+    bitrate_mbps: f32,
+    smart_vbr: bool,
+    total_dur: f64,
+    audio_path: Option<&Path>,
+    out_path: &Path,
+) -> Vec<String> {
+    let bv = format!("{}k", (bitrate_mbps * 1000.0).round() as u32);
+    let maxr_fixed = format!("{}k", (bitrate_mbps * 1250.0).round() as u32);
+    let bufsz = format!("{}k", (bitrate_mbps * 2000.0).round() as u32);
+    let is_hevc = vcodec.contains("hevc") || vcodec.contains("265");
+    let is_hw = vcodec.ends_with("_nvenc") || vcodec.ends_with("_qsv") || vcodec.ends_with("_amf");
+
+    let mut args: Vec<String> = vec![
+        "-loglevel".into(), "error".into(), "-y".into(),
+        "-f".into(), "rawvideo".into(), "-pix_fmt".into(), "rgba".into(),
+        "-s".into(), format!("{}x{}", w, h),
+        "-r".into(), fps.to_string(),
+        "-i".into(), "pipe:0".into(),
+    ];
+    if let Some(ap) = audio_path {
+        args.extend(["-i".into(), ap.to_string_lossy().to_string()]);
+    }
+    args.extend(["-map".into(), "0:v:0".into()]);
+    if audio_path.is_some() {
+        args.extend(["-map".into(), "1:a:0".into(), "-c:a".into(), "copy".into()]);
+    }
+
+    args.extend(["-c:v".into(), vcodec.into()]);
+    if is_hw {
+        args.extend(["-pix_fmt".into(), "nv12".into()]);
+    } else {
+        args.extend(["-pix_fmt".into(), "yuv420p".into()]);
+    }
+
+    match vcodec {
+        "h264_qsv" | "hevc_qsv" => {
+            args.extend(["-preset".into(), "veryfast".into()]);
+            if smart_vbr {
+                let q = if is_hevc { "24" } else { "22" };
+                args.extend(["-global_quality".into(), q.into(), "-maxrate".into(), bv, "-bufsize".into(), bufsz]);
+            } else {
+                args.extend(["-b:v".into(), bv, "-maxrate".into(), maxr_fixed, "-bufsize".into(), bufsz]);
+            }
+        }
+        "h264_nvenc" | "hevc_nvenc" => {
+            args.extend(["-preset".into(), "p4".into()]);
+            if smart_vbr {
+                let cq = if is_hevc { "24" } else { "22" };
+                args.extend(["-rc".into(), "vbr".into(), "-cq".into(), cq.into(), "-b:v".into(), "0".into(), "-maxrate".into(), bv, "-bufsize".into(), bufsz]);
+            } else {
+                args.extend(["-b:v".into(), bv, "-maxrate".into(), maxr_fixed, "-bufsize".into(), bufsz]);
+            }
+        }
+        "h264_amf" | "hevc_amf" => {
+            args.extend(["-quality".into(), "speed".into()]);
+            if smart_vbr {
+                let qp = if is_hevc { "24" } else { "22" };
+                args.extend(["-rc".into(), "cqp".into(), "-qp_i".into(), qp.into(), "-qp_p".into(), qp.into()]);
+            } else {
+                args.extend(["-b:v".into(), bv, "-maxrate".into(), maxr_fixed, "-bufsize".into(), bufsz]);
+            }
+        }
+        _ => {
+            // Software libx264 / libx265
+            args.extend(["-preset".into(), "veryfast".into()]);
+            if smart_vbr {
+                let crf = if is_hevc { "24" } else { "21" };
+                args.extend(["-crf".into(), crf.into(), "-maxrate".into(), bv, "-bufsize".into(), bufsz]);
+            } else {
+                args.extend(["-b:v".into(), bv, "-maxrate".into(), maxr_fixed, "-bufsize".into(), bufsz]);
+            }
+        }
+    }
+
+    if is_hevc {
+        args.extend(["-tag:v".into(), "hvc1".into()]);
+    }
+    args.extend([
+        "-movflags".into(), "+faststart".into(),
+        "-t".into(), format!("{:.3}", total_dur),
+        out_path.to_string_lossy().to_string(),
+    ]);
+    args
+}
 
 #[cfg(windows)]
 use std::os::windows::process::CommandExt;
@@ -762,48 +915,66 @@ pub fn apply_video_fx_rgba_opts(
     let inv_r2 = 1.0 / (hw * hw + hh * hh).max(1.0);
     let is_vhs = filter_id == "vintage_vhs" && filter_amt > 0.05;
 
-    for y in 0..h {
-        let dy = y as f32 - hh;
-        let dy2 = dy * dy;
-        let row = y * w * 4;
-        let scanline = if is_vhs && (y % 3 == 0) { 1.0 - 0.10 * filter_amt } else { 1.0 };
-        for x in 0..w {
-            let off = row + x * 4;
-            let mut r = rgba[off] as f32 / 255.0;
-            let mut g = rgba[off + 1] as f32 / 255.0;
-            let mut b = rgba[off + 2] as f32 / 255.0;
+    let process_band = |band: &mut [u8], y_start: usize| {
+        let rows = band.len() / (w * 4);
+        for ly in 0..rows {
+            let y = y_start + ly;
+            let dy = y as f32 - hh;
+            let dy2 = dy * dy;
+            let row = ly * w * 4;
+            let scanline = if is_vhs && (y % 3 == 0) { 1.0 - 0.10 * filter_amt } else { 1.0 };
+            for x in 0..w {
+                let off = row + x * 4;
+                let mut r = band[off] as f32 / 255.0;
+                let mut g = band[off + 1] as f32 / 255.0;
+                let mut b = band[off + 2] as f32 / 255.0;
 
-            r = (r + br - 0.5) * ct + 0.5;
-            g = (g + br - 0.5) * ct + 0.5;
-            b = (b + br - 0.5) * ct + 0.5;
+                r = (r + br - 0.5) * ct + 0.5;
+                g = (g + br - 0.5) * ct + 0.5;
+                b = (b + br - 0.5) * ct + 0.5;
 
-            if (sat - 1.0).abs() > 0.005 {
-                let luma = 0.299 * r + 0.587 * g + 0.114 * b;
-                r = luma + (r - luma) * sat;
-                g = luma + (g - luma) * sat;
-                b = luma + (b - luma) * sat;
+                if (sat - 1.0).abs() > 0.005 {
+                    let luma = 0.299 * r + 0.587 * g + 0.114 * b;
+                    r = luma + (r - luma) * sat;
+                    g = luma + (g - luma) * sat;
+                    b = luma + (b - luma) * sat;
+                }
+
+                if filter_amt > 0.005 {
+                    let (fr, fg, fb) = apply_color_filter_pixel(r.clamp(0.0, 1.0), g.clamp(0.0, 1.0), b.clamp(0.0, 1.0), filter_id);
+                    r += (fr - r) * filter_amt;
+                    g += (fg - g) * filter_amt;
+                    b += (fb - b) * filter_amt;
+                }
+
+                let mut mult = op * scanline;
+                if vig > 0.02 {
+                    let dx = x as f32 - hw;
+                    let d2 = (dx * dx + dy2) * inv_r2;
+                    let v = (1.0 - d2 * vig * 0.72).clamp(0.15, 1.0);
+                    mult *= v;
+                }
+
+                band[off] = ((r * mult * 255.0) + flash_add).clamp(0.0, 255.0) as u8;
+                band[off + 1] = ((g * mult * 255.0) + flash_add).clamp(0.0, 255.0) as u8;
+                band[off + 2] = ((b * mult * 255.0) + flash_add).clamp(0.0, 255.0) as u8;
+                band[off + 3] = 255;
             }
-
-            if filter_amt > 0.005 {
-                let (fr, fg, fb) = apply_color_filter_pixel(r.clamp(0.0, 1.0), g.clamp(0.0, 1.0), b.clamp(0.0, 1.0), filter_id);
-                r += (fr - r) * filter_amt;
-                g += (fg - g) * filter_amt;
-                b += (fb - b) * filter_amt;
-            }
-
-            let mut mult = op * scanline;
-            if vig > 0.02 {
-                let dx = x as f32 - hw;
-                let d2 = (dx * dx + dy2) * inv_r2;
-                let v = (1.0 - d2 * vig * 0.72).clamp(0.15, 1.0);
-                mult *= v;
-            }
-
-            rgba[off] = ((r * mult * 255.0) + flash_add).clamp(0.0, 255.0) as u8;
-            rgba[off + 1] = ((g * mult * 255.0) + flash_add).clamp(0.0, 255.0) as u8;
-            rgba[off + 2] = ((b * mult * 255.0) + flash_add).clamp(0.0, 255.0) as u8;
-            rgba[off + 3] = 255;
         }
+    };
+
+    let threads = thread::available_parallelism().map(|n| n.get()).unwrap_or(4).clamp(1, 8);
+    if w * h >= 480_000 && threads > 1 {
+        let rows_per_band = h.div_ceil(threads);
+        let bytes_per_band = rows_per_band * w * 4;
+        thread::scope(|s| {
+            for (bi, band) in rgba.chunks_mut(bytes_per_band).enumerate() {
+                let y0 = bi * rows_per_band;
+                s.spawn(move || process_band(band, y0));
+            }
+        });
+    } else {
+        process_band(rgba, 0);
     }
 }
 
@@ -1156,17 +1327,19 @@ pub fn render_preview_frame_png(project: &Project, fonts: &mut FontEngine, time:
     Ok(())
 }
 
-/// Native Rust + FFmpeg MP4 Export (custom resolution 480p-4K, 15-120fps, 2-150Mbps, H.264/HEVC)
+/// Native Rust + FFmpeg GPU-accelerated MP4 Export (custom resolution 480p-4K, 15-120fps, 2-150Mbps, H.264/HEVC)
 #[allow(clippy::too_many_arguments)]
 pub fn spawn_export_job(
     store: Arc<Mutex<ProjectStore>>,
     builtin_fonts_dir: PathBuf,
     svn_fonts_dir: PathBuf,
     output_name: String,
+    output_dir: Option<PathBuf>,
     target_res: u32,
     fps: u32,
     bitrate_mbps: f32,
     codec: String,
+    smart_vbr: bool,
     repaint_ctx: Arc<Mutex<Option<egui::Context>>>,
 ) -> Result<PathBuf, String> {
     let (mut proj, exports_dir) = {
@@ -1174,15 +1347,20 @@ pub fn spawn_export_job(
         if st.export_state.running {
             return Err("Đang xuất video rồi, vui lòng đợi xong".into());
         }
+        let target_dir = output_dir.filter(|p| !p.as_os_str().is_empty()).unwrap_or_else(|| st.exports_dir.clone());
+        if let Err(e) = fs::create_dir_all(&target_dir) {
+            return Err(format!("Không tạo được thư mục xuất '{}': {}", target_dir.display(), e));
+        }
+        st.exports_dir = target_dir.clone();
         st.export_state = ExportProgress {
             running: true,
             progress: 0,
             total: 100,
-            status: "Đang chuẩn bị FFmpeg + Rust Renderer...".into(),
+            status: "Đang kiểm tra GPU & chuẩn bị xuất...".into(),
             last_output: None,
             error: None,
         };
-        (st.project.clone(), st.exports_dir.clone())
+        (st.project.clone(), target_dir)
     };
 
     let (_, ref_h) = preview_dims(proj.settings.width, proj.settings.height);
@@ -1218,19 +1396,20 @@ pub fn spawn_export_job(
     let out_ret = out_path.clone();
 
     thread::spawn(move || {
-        let res = run_native_export(&proj, &builtin_fonts_dir, &svn_fonts_dir, &out_path, br_mbps, &codec, res_scale, &store, &repaint_ctx);
+        let res = run_native_export(&proj, &builtin_fonts_dir, &svn_fonts_dir, &out_path, br_mbps, &codec, smart_vbr, res_scale, &store, &repaint_ctx);
         let mut st = store.lock().unwrap();
         match res {
             Ok(()) => {
+                let sz_mb = fs::metadata(&out_path).map(|m| m.len() as f64 / (1024.0 * 1024.0)).unwrap_or(0.0);
                 st.export_state = ExportProgress {
                     running: false,
                     progress: st.export_state.total,
                     total: st.export_state.total,
-                    status: "Hoàn tất!".into(),
+                    status: format!("Hoàn tất! ({:.1} MB)", sz_mb),
                     last_output: Some(out_path.to_string_lossy().to_string()),
                     error: None,
                 };
-                st.set_toast(format!("Đã xuất xong: {}", out_path.file_name().and_then(|s| s.to_str()).unwrap_or("video.mp4")), false);
+                st.set_toast(format!("Đã xuất xong ({:.1} MB): {}", sz_mb, out_path.file_name().and_then(|s| s.to_str()).unwrap_or("video.mp4")), false);
             }
             Err(e) => {
                 st.export_state = ExportProgress {
@@ -1260,6 +1439,7 @@ pub fn run_native_export(
     out_path: &Path,
     bitrate_mbps: f32,
     codec: &str,
+    smart_vbr: bool,
     res_scale: f32,
     store: &Arc<Mutex<ProjectStore>>,
     repaint_ctx: &Arc<Mutex<Option<egui::Context>>>,
@@ -1274,71 +1454,84 @@ pub fn run_native_export(
     for c in &proj.lyrics_track { total_dur = total_dur.max(c.start + c.duration); }
     let total_frames = (total_dur * fps as f64).ceil() as u32;
 
+    let (vcodec, hw_tag) = detect_hw_encoder(&ff, codec);
+    let mode_tag = if smart_vbr { "Nhẹ & Nét" } else { "CBR" };
     {
         let mut st = store.lock().unwrap();
         st.export_state.total = total_frames;
-        st.export_state.status = format!("Đang dựng Video ({}x{} · {}fps · {:.0}Mbps)...", w, h, fps, bitrate_mbps);
+        st.export_state.status = format!("Đang trộn âm thanh ({} · {})...", hw_tag, mode_tag);
     }
 
-    // Step 1: Build base video + audio via FFmpeg (supports reverse, blur, rgbGlitch, freeze, audioFx!)
-    let tmp_base = out_path.with_extension("base_tmp.mp4");
-    build_base_mp4(&ff, proj, w, h, fps, total_dur, &tmp_base)?;
+    // Step 1: Mix audio-only to tiny .m4a (0.2s, ~300KB — eliminates huge base_tmp.mp4 intermediate video encode!)
+    let tmp_audio = out_path.with_extension("audio_tmp.m4a");
+    let has_audio = build_base_audio_m4a(&ff, proj, total_dur, &tmp_audio)?;
+    let audio_arg = if has_audio { Some(tmp_audio.as_path()) } else { None };
 
-    // Step 2: Pipe base rawvideo -> Rust native lyric compositor -> FFmpeg final encode!
-    let mut decoder = hidden_cmd(&ff)
-        .args(["-loglevel", "error", "-i", tmp_base.to_str().unwrap(), "-f", "rawvideo", "-pix_fmt", "rgba", "pipe:1"])
-        .stdout(Stdio::piped())
-        .stderr(Stdio::null())
-        .spawn()
-        .map_err(|e| format!("Không mở được FFmpeg decoder: {}", e))?;
+    // Step 2: Single-pass pipelined video decode -> multi-core Rust FX/Lyrics -> GPU/CPU encode!
+    let mut decoder = if !proj.video_track.is_empty() {
+        Some(spawn_base_video_pipe(&ff, proj, w, h, fps, total_dur)?)
+    } else {
+        None
+    };
 
-    let vcodec = if codec == "hevc" { "libx265" } else { "libx264" };
-    let bv = format!("{}k", (bitrate_mbps * 1000.0).round() as u32);
-    let maxr = format!("{}k", (bitrate_mbps * 1250.0).round() as u32);
-    let bufsz = format!("{}k", (bitrate_mbps * 2000.0).round() as u32);
-    let mut enc_args: Vec<String> = vec![
-        "-loglevel".into(), "error".into(), "-y".into(),
-        "-f".into(), "rawvideo".into(), "-pix_fmt".into(), "rgba".into(),
-        "-s".into(), format!("{}x{}", w, h),
-        "-r".into(), fps.to_string(),
-        "-i".into(), "pipe:0".into(),
-        "-i".into(), tmp_base.to_string_lossy().to_string(),
-        "-map".into(), "0:v:0".into(),
-        "-map".into(), "1:a:0?".into(),
-        "-c:v".into(), vcodec.into(),
-        "-preset".into(), "fast".into(),
-        "-b:v".into(), bv,
-        "-maxrate".into(), maxr,
-        "-bufsize".into(), bufsz,
-        "-pix_fmt".into(), "yuv420p".into(),
-        "-c:a".into(), "aac".into(), "-b:a".into(), "192k".into(),
-        "-movflags".into(), "+faststart".into(),
-        "-t".into(), format!("{:.3}", total_dur),
-    ];
-    if codec == "hevc" {
-        enc_args.extend(["-tag:v".into(), "hvc1".into()]);
-    }
-    enc_args.push(out_path.to_string_lossy().to_string());
-
+    let enc_args = build_encoder_args(vcodec, w, h, fps, bitrate_mbps, smart_vbr, total_dur, audio_arg, out_path);
     let mut encoder = hidden_cmd(&ff)
         .args(&enc_args)
         .stdin(Stdio::piped())
         .stdout(Stdio::null())
-        .stderr(Stdio::null())
+        .stderr(Stdio::piped())
         .spawn()
         .map_err(|e| format!("Không mở được FFmpeg encoder: {}", e))?;
 
-    let mut dec_out = decoder.stdout.take().unwrap();
-    let mut enc_in = encoder.stdin.take().unwrap();
-    let mut fonts = FontEngine::new(builtin_fonts_dir, svn_fonts_dir);
-    let mut frame_buf = vec![0u8; w * h * 4];
+    let enc_in = encoder.stdin.take().unwrap();
+    let frame_bytes = w * h * 4;
+    let pool_n = 4usize;
 
-    for f in 0..total_frames {
-        if dec_out.read_exact(&mut frame_buf).is_err() {
-            break;
+    let (free_tx, free_rx) = mpsc::sync_channel::<Vec<u8>>(pool_n);
+    let (dec_tx, dec_rx) = mpsc::sync_channel::<(u32, Vec<u8>)>(pool_n);
+    let (enc_tx, enc_rx) = mpsc::sync_channel::<Vec<u8>>(pool_n);
+    for _ in 0..pool_n {
+        let _ = free_tx.send(vec![0u8; frame_bytes]);
+    }
+
+    // Stage 1: Decoder reader thread (overlaps FFmpeg decoding with Rust FX & GPU encoding)
+    let mut dec_stdout = decoder.as_mut().and_then(|d| d.stdout.take());
+    let reader_handle = thread::spawn(move || {
+        for f in 0..total_frames {
+            let Ok(mut buf) = free_rx.recv() else { break; };
+            if let Some(ref mut out) = dec_stdout {
+                if out.read_exact(&mut buf).is_err() {
+                    break;
+                }
+            } else {
+                for px in buf.chunks_exact_mut(4) {
+                    px[0] = 0; px[1] = 0; px[2] = 0; px[3] = 255;
+                }
+            }
+            if dec_tx.send((f, buf)).is_err() {
+                break;
+            }
         }
+    });
+
+    // Stage 3: Encoder writer thread (keeps GPU/CPU encoder continuously fed and recycles buffers)
+    let free_tx_writer = free_tx.clone();
+    let writer_handle = thread::spawn(move || {
+        let mut enc_in = enc_in;
+        while let Ok(buf) = enc_rx.recv() {
+            if enc_in.write_all(&buf).is_err() {
+                break;
+            }
+            let _ = free_tx_writer.send(buf);
+        }
+    });
+    drop(free_tx);
+
+    // Stage 2: Multi-core Rust Video FX + Kinetic Lyrics
+    let mut fonts = FontEngine::new(builtin_fonts_dir, svn_fonts_dir);
+    let t_start = Instant::now();
+    while let Ok((f, mut frame_buf)) = dec_rx.recv() {
         let t = f as f64 / fps as f64;
-        // Apply identical Rust video FX (all 16 filters, grading, blur, RGB glitch, vignette, transitions, keyframes)
         if let Some(top_v) = proj
             .video_track
             .iter()
@@ -1348,32 +1541,47 @@ pub fn run_native_export(
             apply_video_fx_rgba_opts(&mut frame_buf, w, h, top_v, t - top_v.start, res_scale, false);
         }
         fonts.render_lyrics_onto(&proj.lyrics_track, t, w, h, res_scale, &mut frame_buf);
-        if enc_in.write_all(&frame_buf).is_err() {
+        if enc_tx.send(frame_buf).is_err() {
             break;
         }
         if f % 8 == 0 || f + 1 == total_frames {
+            let el = t_start.elapsed().as_secs_f64().max(0.05);
+            let cur_fps = (f + 1) as f64 / el;
             let mut st = store.lock().unwrap();
             st.export_state.progress = f + 1;
-            st.export_state.status = format!("Đang xuất khung {}/{}", f + 1, total_frames);
+            st.export_state.status = format!("{} · khung {}/{} ({:.0} fps)", hw_tag, f + 1, total_frames, cur_fps);
             if let Some(ref c) = *repaint_ctx.lock().unwrap() {
                 c.request_repaint();
             }
         }
     }
 
-    drop(enc_in);
-    let _ = decoder.wait();
-    let status = encoder.wait().map_err(|e| e.to_string())?;
-    let _ = fs::remove_file(&tmp_base);
-    if !status.success() {
-        return Err("FFmpeg encode thất bại".into());
+    drop(enc_tx);
+    let _ = reader_handle.join();
+    let _ = writer_handle.join();
+    if let Some(mut d) = decoder {
+        let _ = d.wait();
+    }
+    let out = encoder.wait_with_output().map_err(|e| e.to_string())?;
+    if has_audio {
+        let _ = fs::remove_file(&tmp_audio);
+    }
+    if !out.status.success() {
+        let err_txt: String = String::from_utf8_lossy(&out.stderr).chars().take(320).collect();
+        return Err(if err_txt.trim().is_empty() {
+            format!("FFmpeg encode thất bại ({})", vcodec)
+        } else {
+            format!("FFmpeg ({}) lỗi: {}", vcodec, err_txt.trim())
+        });
     }
     Ok(())
 }
 
-fn build_base_mp4(ff: &str, proj: &Project, w: usize, h: usize, fps: u32, total_dur: f64, out_base: &Path) -> Result<(), String> {
+/// Pipe base composed video (trim/speed/reverse/freeze/scale/flip/blend) straight to raw RGBA stdout — zero intermediate MP4!
+fn spawn_base_video_pipe(ff: &str, proj: &Project, w: usize, h: usize, fps: u32, total_dur: f64) -> Result<Child, String> {
     let mut args: Vec<String> = vec![
-        "-loglevel".into(), "error".into(), "-y".into(),
+        "-loglevel".into(), "error".into(),
+        "-threads".into(), "0".into(),
         "-f".into(), "lavfi".into(), "-i".into(), format!("color=c=black:s={}x{}:r={}:d={:.3}", w, h, fps, total_dur),
     ];
     let mut filters: Vec<String> = Vec::new();
@@ -1411,8 +1619,6 @@ fn build_base_mp4(ff: &str, proj: &Project, w: usize, h: usize, fps: u32, total_
         ));
         if c.flip_h { chain.push_str(",hflip"); }
         if c.flip_v { chain.push_str(",vflip"); }
-        // Color grading, 16 studio filters, blur, RGB glitch, vignette, transitions & keyframes are applied identically
-        // by apply_video_fx_rgba_opts in Step 2 so Preview and Export match 100% pixel-for-pixel.
         chain.push_str(&format!(",setpts=PTS+{:.3}/TB[v{}]", c.start, vi));
         filters.push(chain);
 
@@ -1432,9 +1638,37 @@ fn build_base_mp4(ff: &str, proj: &Project, w: usize, h: usize, fps: u32, total_
         cur_v = next_v;
     }
 
-    // Audio tracks with Audio FX (+ unmuted video clip audio)
+    if !filters.is_empty() {
+        args.extend(["-filter_complex".into(), filters.join(";")]);
+    }
+    args.extend([
+        "-map".into(), cur_v,
+        "-an".into(),
+        "-t".into(), format!("{:.3}", total_dur),
+        "-f".into(), "rawvideo".into(),
+        "-pix_fmt".into(), "rgba".into(),
+        "pipe:1".into(),
+    ]);
+
+    hidden_cmd(ff)
+        .args(&args)
+        .stdout(Stdio::piped())
+        .stderr(Stdio::null())
+        .spawn()
+        .map_err(|e| format!("Không mở được FFmpeg video pipe: {}", e))
+}
+
+/// Mix all timeline audio tracks + unmuted video clip audio into a tiny AAC .m4a (copied directly into final MP4).
+fn build_base_audio_m4a(ff: &str, proj: &Project, total_dur: f64, out_m4a: &Path) -> Result<bool, String> {
     let ffprobe = ffprobe_bin();
+    let mut args: Vec<String> = vec!["-loglevel".into(), "error".into(), "-y".into()];
+    let mut filters: Vec<String> = Vec::new();
     let mut a_labels: Vec<String> = Vec::new();
+    let mut in_idx = 0usize;
+
+    let mut vids = proj.video_track.clone();
+    vids.sort_by(|a, b| a.layer.cmp(&b.layer).then(a.start.partial_cmp(&b.start).unwrap_or(std::cmp::Ordering::Equal)));
+
     for (vi, c) in vids.iter().enumerate() {
         if c.muted || c.volume <= 0.01 || c.freeze {
             continue;
@@ -1463,6 +1697,7 @@ fn build_base_mp4(ff: &str, proj: &Project, w: usize, h: usize, fps: u32, total_
         filters.push(chain);
         a_labels.push(format!("[va{}]", vi));
     }
+
     for (ai, a) in proj.audio_track.iter().enumerate() {
         let Some(m) = proj.media.iter().find(|m| m.id == a.media_id) else { continue; };
         args.extend(["-i".into(), m.path.clone()]);
@@ -1493,32 +1728,29 @@ fn build_base_mp4(ff: &str, proj: &Project, w: usize, h: usize, fps: u32, total_
         a_labels.push(format!("[a{}]", ai));
     }
 
-    if !a_labels.is_empty() {
-        if a_labels.len() == 1 {
-            filters.push(format!("{}anull[aout]", a_labels[0]));
-        } else {
-            filters.push(format!("{}amix=inputs={}:normalize=0[aout]", a_labels.join(""), a_labels.len()));
-        }
+    if a_labels.is_empty() {
+        return Ok(false);
+    }
+    if a_labels.len() == 1 {
+        filters.push(format!("{}anull[aout]", a_labels[0]));
+    } else {
+        filters.push(format!("{}amix=inputs={}:normalize=0[aout]", a_labels.join(""), a_labels.len()));
     }
 
-    if !filters.is_empty() {
-        args.extend(["-filter_complex".into(), filters.join(";")]);
-    }
-    args.extend(["-map".into(), cur_v]);
-    if !a_labels.is_empty() {
-        args.extend(["-map".into(), "[aout]".into(), "-c:a".into(), "aac".into(), "-b:a".into(), "192k".into()]);
-    }
     args.extend([
+        "-filter_complex".into(), filters.join(";"),
+        "-map".into(), "[aout]".into(),
+        "-vn".into(),
+        "-c:a".into(), "aac".into(), "-b:a".into(), "192k".into(),
         "-t".into(), format!("{:.3}", total_dur),
-        "-c:v".into(), "libx264".into(), "-preset".into(), "ultrafast".into(), "-crf".into(), "14".into(),
-        out_base.to_string_lossy().to_string(),
+        out_m4a.to_string_lossy().to_string(),
     ]);
 
     let out = hidden_cmd(ff).args(&args).output().map_err(|e| e.to_string())?;
     if !out.status.success() {
         return Err(String::from_utf8_lossy(&out.stderr).chars().take(400).collect());
     }
-    Ok(())
+    Ok(true)
 }
 
 #[derive(Debug, Clone)]
@@ -1796,5 +2028,27 @@ mod tests {
         }
         let beats = detect_beats_in_pcm(&pcm, sr, 0.0, 0.0, 3.0);
         assert!(beats.len() >= 4, "expected >=4 detected beats from 120 BPM pulse, got {:?}", beats);
+    }
+
+    #[test]
+    fn encoder_args_and_drive_listing_work() {
+        let drives = list_available_drives();
+        assert!(!drives.is_empty(), "should detect at least one drive root");
+
+        let out = PathBuf::from(r"D:\VibeCut_Exports\demo.mp4");
+        let audio = PathBuf::from(r"D:\VibeCut_Exports\demo.audio_tmp.m4a");
+        let qsv_vbr = build_encoder_args("h264_qsv", 1920, 1080, 60, 12.0, true, 20.0, Some(&audio), &out);
+        assert!(qsv_vbr.contains(&"h264_qsv".to_string()));
+        assert!(qsv_vbr.contains(&"-global_quality".to_string()));
+        assert!(qsv_vbr.contains(&"nv12".to_string()));
+        assert!(qsv_vbr.contains(&"copy".to_string()));
+
+        let x264_cbr = build_encoder_args("libx264", 1920, 1080, 30, 20.0, false, 15.0, None, &out);
+        assert!(x264_cbr.contains(&"-b:v".to_string()));
+        assert!(x264_cbr.contains(&"yuv420p".to_string()));
+
+        let hevc = build_encoder_args("hevc_nvenc", 2560, 1440, 60, 15.0, true, 10.0, None, &out);
+        assert!(hevc.contains(&"-tag:v".to_string()));
+        assert!(hevc.contains(&"-cq".to_string()));
     }
 }
