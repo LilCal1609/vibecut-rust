@@ -768,7 +768,7 @@ impl VibeCutApp {
                                     spawn_self_update(Arc::clone(&self.store), Arc::clone(&self.repaint_ctx));
                                     ui.close_menu();
                                 }
-                            });
+                            }).response.on_hover_text("Menu dự án, nhập tệp & cập nhật");
 
                             let center_pad = ((ui.available_width() - 340.0) * 0.5).max(12.0);
                             ui.add_space(center_pad);
@@ -787,7 +787,7 @@ impl VibeCutApp {
 
                             ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                                 // Signature CapCut Luminous Export CTA
-                                if primary_cta_btn(ui, "Xuất", 64.0, 24.0).clicked() {
+                                if attach_tooltip(primary_cta_btn(ui, "Xuất", 64.0, 24.0), "Xuất video MP4 (1080p / 2K / 4K)").clicked() {
                                     self.exp_name = self.store.lock().unwrap().project.name.clone();
                                     self.show_export_modal = true;
                                 }
@@ -849,7 +849,7 @@ impl VibeCutApp {
                         match self.left_tab {
                             LeftTab::Media => {
                                 ui.horizontal(|ui| {
-                                    if primary_cta_btn(ui, "+ Nhập", 72.0, 26.0).clicked() {
+                                    if attach_tooltip(primary_cta_btn(ui, "+ Nhập", 72.0, 26.0), "Nhập Video hoặc Nhạc từ máy tính").clicked() {
                                         self.import_media_dialog();
                                     }
                                     ui.menu_button(RichText::new("Thêm...").size(11.5).color(TEXT_SEC), |ui| {
@@ -946,11 +946,11 @@ impl VibeCutApp {
                                         ui.horizontal(|ui| {
                                             ui.spacing_mut().item_spacing.x = 2.0;
                                             let seg_w = ((ui.available_width() - 6.0) / 4.0).max(52.0);
-                                            for (st, lbl) in [
-                                                (TextSubTab::Vietnamese, "Việt Đẹp"),
-                                                (TextSubTab::EnglishFx, "FX EN"),
-                                                (TextSubTab::EnglishFonts, "Font EN"),
-                                                (TextSubTab::SvnFonts, "SVN"),
+                                            for (st, lbl, tip) in [
+                                                (TextSubTab::Vietnamese, "Việt Đẹp", "Kho font Việt mềm & font CapCut"),
+                                                (TextSubTab::EnglishFx, "FX EN", "Hiệu ứng chữ Tiếng Anh (Chrome, Neon, 3D...)"),
+                                                (TextSubTab::EnglishFonts, "Font EN", "Kho font chữ hiển thị Tiếng Anh"),
+                                                (TextSubTab::SvnFonts, "SVN", "Kho 379 font Việt hóa SVN"),
                                             ] {
                                                 let active = self.text_sub_tab == st;
                                                 let b = egui::Button::new(RichText::new(lbl).size(10.5).color(if active { TEXT_PRI } else { TEXT_SEC }))
@@ -958,7 +958,7 @@ impl VibeCutApp {
                                                     .stroke(Stroke::NONE)
                                                     .rounding(Rounding::same(5.0))
                                                     .min_size(Vec2::new(seg_w, 22.0));
-                                                if ui.add(b).clicked() { self.text_sub_tab = st; }
+                                                if attach_tooltip(ui.add(b), tip).clicked() { self.text_sub_tab = st; }
                                             }
                                         });
                                     });
@@ -1328,10 +1328,10 @@ impl VibeCutApp {
                                                     }
                                                     ui.add_space(6.0);
                                                     ui.horizontal(|ui| {
-                                                        if style_toggle(ui, "B", tk.bold) { tk.bold = !tk.bold; changed = true; }
-                                                        if style_toggle(ui, "I", tk.italic) { tk.italic = !tk.italic; changed = true; }
-                                                        if style_toggle(ui, "U", tk.underline) { tk.underline = !tk.underline; changed = true; }
-                                                        if style_toggle(ui, "AA", tk.uppercase) { tk.uppercase = !tk.uppercase; changed = true; }
+                                                        if style_toggle_tip(ui, "B", tk.bold, "In đậm") { tk.bold = !tk.bold; changed = true; }
+                                                        if style_toggle_tip(ui, "I", tk.italic, "In nghiêng") { tk.italic = !tk.italic; changed = true; }
+                                                        if style_toggle_tip(ui, "U", tk.underline, "Gạch chân") { tk.underline = !tk.underline; changed = true; }
+                                                        if style_toggle_tip(ui, "AA", tk.uppercase, "Viết hoa toàn bộ") { tk.uppercase = !tk.uppercase; changed = true; }
                                                         ui.add_space(6.0);
                                                         let mut rgb = parse_hex_color(tk.color.as_deref().unwrap_or("#ffffff"));
                                                         if ui.color_edit_button_srgb(&mut rgb).on_hover_text("Màu chữ").changed() {
@@ -1411,10 +1411,10 @@ impl VibeCutApp {
                                                 let a0 = cue.tokens.first().map(|t| t.uppercase).unwrap_or(false);
                                                 let mut rgb = parse_hex_color(cue.tokens.first().and_then(|t| t.color.as_deref()).unwrap_or("#ffffff"));
                                                 ui.horizontal(|ui| {
-                                                    if style_toggle(ui, "B", b0) { for tk in &mut cue.tokens { tk.bold = !b0; } changed = true; }
-                                                    if style_toggle(ui, "I", i0) { for tk in &mut cue.tokens { tk.italic = !i0; } changed = true; }
-                                                    if style_toggle(ui, "U", u0) { for tk in &mut cue.tokens { tk.underline = !u0; } changed = true; }
-                                                    if style_toggle(ui, "AA", a0) { for tk in &mut cue.tokens { tk.uppercase = !a0; } changed = true; }
+                                                    if style_toggle_tip(ui, "B", b0, "In đậm") { for tk in &mut cue.tokens { tk.bold = !b0; } changed = true; }
+                                                    if style_toggle_tip(ui, "I", i0, "In nghiêng") { for tk in &mut cue.tokens { tk.italic = !i0; } changed = true; }
+                                                    if style_toggle_tip(ui, "U", u0, "Gạch chân") { for tk in &mut cue.tokens { tk.underline = !u0; } changed = true; }
+                                                    if style_toggle_tip(ui, "AA", a0, "Viết hoa toàn bộ") { for tk in &mut cue.tokens { tk.uppercase = !a0; } changed = true; }
                                                     ui.add_space(6.0);
                                                     if ui.color_edit_button_srgb(&mut rgb).on_hover_text("Màu chữ").changed() {
                                                         let hx = to_hex_color(rgb);
@@ -1692,7 +1692,7 @@ impl VibeCutApp {
                             ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                                 ui.spacing_mut().item_spacing.x = 4.0;
                                 let mut z = self.px_per_sec as f64;
-                                if slim_track_slider(ui, &mut z, 28.0..=180.0, 96.0).on_hover_text("Thu phóng dòng thời gian").changed() {
+                                if attach_tooltip(slim_track_slider(ui, &mut z, 28.0..=180.0, 96.0), "Thu phóng dòng thời gian").changed() {
                                     self.px_per_sec = z as f32;
                                 }
                                 ui.add_space(4.0);
@@ -1814,12 +1814,20 @@ impl VibeCutApp {
 
                                 if !is_ghost && layer == 0 {
                                     let icon_r = Rect::from_center_size(Pos2::new(r_rail.max.x - 13.0, r_rail.center().y), Vec2::splat(16.0));
-                                    let (ic, ic_col) = match trk {
-                                        TrackKind::Lyrics => if self.hidden_lyrics { (Icon::EyeOff, TEXT_MUT) } else { (Icon::Eye, TEXT_SEC) },
-                                        TrackKind::Video => if self.hidden_video { (Icon::EyeOff, TEXT_MUT) } else { (Icon::Eye, TEXT_SEC) },
-                                        TrackKind::Audio => if self.muted_audio { (Icon::SoundOff, Color32::from_rgb(232, 95, 95)) } else { (Icon::SoundOn, TEXT_SEC) },
+                                    let hover_ir = ctx.input(|i| i.pointer.hover_pos()).map(|p| icon_r.contains(p)).unwrap_or(false);
+                                    let (ic, ic_col, ir_tip) = match trk {
+                                        TrackKind::Lyrics => if self.hidden_lyrics { (Icon::EyeOff, TEXT_MUT, "Hiện lớp văn bản") } else { (Icon::Eye, TEXT_SEC, "Ẩn lớp văn bản") },
+                                        TrackKind::Video => if self.hidden_video { (Icon::EyeOff, TEXT_MUT, "Hiện lớp video") } else { (Icon::Eye, TEXT_SEC, "Ẩn lớp video") },
+                                        TrackKind::Audio => if self.muted_audio { (Icon::SoundOff, Color32::from_rgb(232, 95, 95), "Bật lại âm thanh") } else { (Icon::SoundOn, TEXT_SEC, "Tắt tiếng tạm thời") },
                                     };
-                                    draw_icon(&painter, ic, icon_r.center(), 10.5, ic_col);
+                                    if hover_ir {
+                                        painter.rect_filled(icon_r, Rounding::same(4.0), BG_HOVER);
+                                        ctx.set_cursor_icon(egui::CursorIcon::PointingHand);
+                                        egui::show_tooltip_at_pointer(ctx, ui.layer_id(), ui.id().with(("rail_tip", ri)), |ui| {
+                                            paint_tooltip_content(ui, ir_tip);
+                                        });
+                                    }
+                                    draw_icon(&painter, ic, icon_r.center(), 10.5, if hover_ir { Color32::WHITE } else { ic_col });
                                     rail_toggle_hits.push((trk, icon_r));
                                 }
 
@@ -2353,12 +2361,12 @@ impl VibeCutApp {
                             ui.label(RichText::new(format!("/ {}", fmt_tc(total_dur, settings.fps))).color(TEXT_MUT).monospace().size(11.5));
 
                             ui.add_space(((ui.available_width() - 252.0) * 0.5).max(8.0));
-                            if icon_btn(ui, Icon::JumpStart, false, "Về đầu (00:00)").clicked() { self.seek_to(0.0); }
-                            if icon_btn(ui, Icon::PrevFrame, false, "Lùi 1 khung").clicked() { self.seek_to(self.playhead - 1.0 / settings.fps.max(1) as f64); }
+                            if icon_btn(ui, Icon::JumpStart, false, "Về đầu video (00:00)").clicked() { self.seek_to(0.0); }
+                            if icon_btn(ui, Icon::PrevFrame, false, "Lùi 1 khung hình (←)").clicked() { self.seek_to(self.playhead - 1.0 / settings.fps.max(1) as f64); }
                             if play_disc_btn(ui, self.playing).clicked() {
                                 self.set_playing(!self.playing);
                             }
-                            if icon_btn(ui, Icon::NextFrame, false, "Tiến 1 khung").clicked() { self.seek_to(self.playhead + 1.0 / settings.fps.max(1) as f64); }
+                            if icon_btn(ui, Icon::NextFrame, false, "Tiến 1 khung hình (→)").clicked() { self.seek_to(self.playhead + 1.0 / settings.fps.max(1) as f64); }
 
                             ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                                 if icon_btn(ui, Icon::Fullscreen, false, "Xem toàn màn hình (F / nháy đúp video)").clicked() {
@@ -2366,7 +2374,7 @@ impl VibeCutApp {
                                 }
                                 ui.add_space(4.0);
                                 let cur_asp = settings.aspect.clone();
-                                egui::ComboBox::from_id_salt("asp_sel")
+                                let asp_resp = egui::ComboBox::from_id_salt("asp_sel")
                                     .selected_text(&cur_asp)
                                     .width(54.0)
                                     .show_ui(ui, |ui| {
@@ -2382,6 +2390,7 @@ impl VibeCutApp {
                                             }
                                         }
                                     });
+                                attach_tooltip(asp_resp.response, "Tỷ lệ khung hình video");
                             });
                         });
                     });
@@ -2757,7 +2766,7 @@ fn play_disc_btn(ui: &mut Ui, playing: bool) -> Response {
     p.circle_filled(r.center(), 12.5, bg);
     let fg = if playing { Color32::from_rgb(8, 14, 16) } else { Color32::WHITE };
     draw_icon(p, if playing { Icon::Pause } else { Icon::Play }, r.center(), 10.5, fg);
-    resp.on_hover_text("Phát / Tạm dừng (Space)")
+    attach_tooltip(resp.on_hover_cursor(egui::CursorIcon::PointingHand), "Phát / Tạm dừng (Space)")
 }
 
 fn paint_two_tone_rect(p: &egui::Painter, r: Rect, top: Color32, bot: Color32, radius: f32) {
@@ -2891,16 +2900,24 @@ fn apply_studio_theme(ctx: &egui::Context) {
     style.spacing.item_spacing = Vec2::new(6.0, 5.0);
     style.spacing.button_padding = Vec2::new(9.0, 4.5);
     style.spacing.slider_width = 124.0;
+    // Show tool names almost instantly on hover (default egui waits 0.5s & requires mouse completely still)
+    style.interaction.tooltip_delay = 0.06;
+    style.interaction.show_tooltips_only_when_still = false;
 
     let mut v = egui::Visuals::dark();
     v.override_text_color = Some(TEXT_PRI);
     v.panel_fill = BG_BED;
-    v.window_fill = BG_PANEL;
-    v.window_rounding = Rounding::same(10.0);
-    v.window_stroke = Stroke::new(1.0_f32, BORDER);
+    v.window_fill = Color32::from_rgb(24, 24, 32);
+    v.window_rounding = Rounding::same(8.0);
+    v.window_stroke = Stroke::new(1.0_f32, Color32::from_rgb(62, 64, 80));
     v.extreme_bg_color = Color32::from_rgb(13, 13, 17);
     v.faint_bg_color = BG_CARD;
-    v.popup_shadow = egui::epaint::Shadow::NONE;
+    v.popup_shadow = egui::epaint::Shadow {
+        offset: Vec2::new(0.0, 4.0),
+        blur: 10.0,
+        spread: 0.0,
+        color: Color32::from_rgba_unmultiplied(0, 0, 0, 150),
+    };
     v.window_shadow = egui::epaint::Shadow::NONE;
 
     v.widgets.noninteractive.bg_fill = BG_PANEL;
@@ -2980,6 +2997,41 @@ fn style_toggle(ui: &mut Ui, label: &str, active: bool) -> bool {
     ui.add(b).clicked()
 }
 
+fn style_toggle_tip(ui: &mut Ui, label: &str, active: bool, tip: &str) -> bool {
+    let b = egui::Button::new(RichText::new(label).size(11.0).color(if active { ACCENT } else { TEXT_PRI }))
+        .fill(if active { ACCENT_DIM } else { BG_CTRL })
+        .stroke(Stroke::new(1.0_f32, if active { ACCENT } else { BORDER_SUBTLE }))
+        .rounding(Rounding::same(5.0));
+    attach_tooltip(ui.add(b), tip).clicked()
+}
+
+fn split_tip_shortcut(tip: &str) -> (&str, Option<&str>) {
+    if let Some(open) = tip.rfind(" (") {
+        if tip.ends_with(')') && open + 2 < tip.len() - 1 {
+            return (&tip[..open], Some(&tip[open + 2..tip.len() - 1]));
+        }
+    }
+    (tip, None)
+}
+
+fn paint_tooltip_content(ui: &mut Ui, tip: &str) {
+    let (label, shortcut) = split_tip_shortcut(tip);
+    ui.horizontal(|ui| {
+        ui.spacing_mut().item_spacing.x = 6.0;
+        ui.label(RichText::new(label).size(11.5).color(TEXT_PRI));
+        if let Some(sc) = shortcut {
+            ui.label(RichText::new(sc).size(10.5).color(ACCENT).monospace());
+        }
+    });
+}
+
+fn attach_tooltip(resp: Response, tip: &str) -> Response {
+    let tip_owned = tip.to_string();
+    resp.on_hover_ui(move |ui| {
+        paint_tooltip_content(ui, &tip_owned);
+    })
+}
+
 fn icon_btn(ui: &mut Ui, icon: Icon, active: bool, tip: &str) -> Response {
     let (r, resp) = ui.allocate_exact_size(Vec2::new(26.0, 24.0), Sense::click());
     let bg = if active { ACCENT_DIM } else if resp.hovered() { BG_HOVER } else { Color32::TRANSPARENT };
@@ -2991,7 +3043,7 @@ fn icon_btn(ui: &mut Ui, icon: Icon, active: bool, tip: &str) -> Response {
     }
     let col = if active { ACCENT } else if resp.hovered() { Color32::WHITE } else { TEXT_SEC };
     draw_icon(ui.painter(), icon, r.center(), 12.0, col);
-    resp.on_hover_text(tip)
+    attach_tooltip(resp.on_hover_cursor(egui::CursorIcon::PointingHand), tip)
 }
 
 fn draw_capcut_emblem(p: &egui::Painter, c: Pos2, col: Color32) {
@@ -3409,5 +3461,12 @@ mod tests {
         compact_track_layers(&mut proj, TrackKind::Lyrics);
         assert_eq!(proj.lyrics_track[0].layer, 0);
         assert_eq!(proj.lyrics_track[1].layer, 1);
+    }
+
+    #[test]
+    fn tooltip_splits_shortcut_badge_cleanly() {
+        assert_eq!(split_tip_shortcut("Tách đoạn (Ctrl+B / S)"), ("Tách đoạn", Some("Ctrl+B / S")));
+        assert_eq!(split_tip_shortcut("In đậm"), ("In đậm", None));
+        assert_eq!(split_tip_shortcut("Xóa ()"), ("Xóa ()", None));
     }
 }
