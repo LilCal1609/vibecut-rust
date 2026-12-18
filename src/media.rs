@@ -1066,3 +1066,50 @@ pub fn adb_pull_phone_video(remote_path: &str, uploads_dir: &Path) -> Result<Med
     }
     Ok(probe_media(local.to_str().unwrap()))
 }
+
+pub const LATEST_EXE_URL: &str = "https://github.com/LilCal1609/vibecut-rust/releases/latest/download/VibeCut.exe";
+
+/// Download the latest VibeCut.exe from GitHub Releases and overwrite the current executable in place.
+pub fn spawn_self_update(store: Arc<Mutex<ProjectStore>>, repaint_ctx: Arc<Mutex<Option<egui::Context>>>) {
+    {
+        let mut st = store.lock().unwrap();
+        st.set_toast("Đang tải bản VibeCut.exe mới nhất từ GitHub...", false);
+    }
+    thread::spawn(move || {
+        let Ok(cur_exe) = std::env::current_exe() else { return; };
+        let Some(dir) = cur_exe.parent() else { return; };
+        let tmp_new = dir.join("VibeCut.exe.new");
+        let backup_dir = dir.join("_trash_backup");
+        let _ = fs::create_dir_all(&backup_dir);
+        let backup_old = backup_dir.join("VibeCut_prev.exe");
+
+        let dl = hidden_cmd("curl.exe")
+            .args(["-fsSL", "--connect-timeout", "15", "-o", tmp_new.to_str().unwrap_or("VibeCut.exe.new"), LATEST_EXE_URL])
+            .output();
+
+        let ok_size = tmp_new.metadata().map(|m| m.len()).unwrap_or(0);
+        match dl {
+            Ok(o) if o.status.success() && ok_size > 5_000_000 => {
+                // Spawn tiny detached cmd updater: waits 1s for current exe to exit, backs up old, overwrites & relaunches
+                let bat = format!(
+                    "timeout /t 1 /nobreak >nul & move /Y \"{}\" \"{}\" >nul 2>&1 & move /Y \"{}\" \"{}\" >nul & start \"\" \"{}\"",
+                    cur_exe.display(),
+                    backup_old.display(),
+                    tmp_new.display(),
+                    cur_exe.display(),
+                    cur_exe.display()
+                );
+                let _ = hidden_cmd("cmd.exe").args(["/C", &bat]).spawn();
+                std::process::exit(0);
+            }
+            _ => {
+                let _ = fs::remove_file(&tmp_new);
+                let mut st = store.lock().unwrap();
+                st.set_toast("Không tải được bản cập nhật (kiểm tra mạng)", false);
+                if let Some(ref c) = *repaint_ctx.lock().unwrap() {
+                    c.request_repaint();
+                }
+            }
+        }
+    });
+}

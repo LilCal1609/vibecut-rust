@@ -1,7 +1,7 @@
 use crate::fonts::FontEngine;
 use crate::media::{
     adb_list_phone_videos, adb_pull_phone_video, apply_video_fx_rgba, probe_media, spawn_export_job,
-    AudioEngine, PhoneVideo, ThumbnailCache, VideoDecoder,
+    spawn_self_update, AudioEngine, PhoneVideo, ThumbnailCache, VideoDecoder,
 };
 use crate::model::{
     aspect_dims, clamp_f64, default_token, eval_keyframes, make_simple_cue, parse_hex_color,
@@ -545,6 +545,11 @@ impl VibeCutApp {
                         ui.separator();
                         if ui.button("Hoàn tác  (Ctrl+Z)").clicked() { self.store.lock().unwrap().undo(); ui.close_menu(); }
                         if ui.button("Làm lại    (Ctrl+Y)").clicked() { self.store.lock().unwrap().redo(); ui.close_menu(); }
+                        ui.separator();
+                        if ui.button("Cập nhật bản mới (tự đè)").clicked() {
+                            spawn_self_update(Arc::clone(&self.store), Arc::clone(&self.repaint_ctx));
+                            ui.close_menu();
+                        }
                     });
 
                     // Subtle borderless project title centered cleanly
