@@ -8,12 +8,41 @@ use std::path::{Path, PathBuf};
 pub struct FontEntry {
     pub id: String,
     pub label: String,
+    #[allow(dead_code)]
     pub path: PathBuf,
-    pub is_svn: bool,
+    #[allow(dead_code)]
+    pub group: &'static str,
 }
+
+#[derive(Debug, Clone, Copy)]
+pub struct TextEffectInfo {
+    pub id: &'static str,
+    pub name: &'static str,
+    pub sample: &'static str,
+    pub top_col: [u8; 3],
+    pub bot_col: [u8; 3],
+    pub accent_col: [u8; 3],
+}
+
+pub const TEXT_EFFECTS: &[TextEffectInfo] = &[
+    TextEffectInfo { id: "none", name: "Mặc định", sample: "Abc", top_col: [240, 240, 245], bot_col: [200, 200, 210], accent_col: [120, 120, 130] },
+    TextEffectInfo { id: "chrome", name: "Chrome 3D", sample: "CHROME", top_col: [255, 255, 255], bot_col: [110, 132, 162], accent_col: [175, 220, 255] },
+    TextEffectInfo { id: "gold", name: "Luxury Gold", sample: "GOLD", top_col: [255, 242, 178], bot_col: [178, 118, 28], accent_col: [255, 198, 72] },
+    TextEffectInfo { id: "neon_cyan", name: "Cyber Neon", sample: "CYBER", top_col: [230, 255, 255], bot_col: [0, 235, 245], accent_col: [0, 220, 235] },
+    TextEffectInfo { id: "neon_pink", name: "Tokyo Pink", sample: "TOKYO", top_col: [255, 232, 248], bot_col: [255, 72, 188], accent_col: [255, 45, 170] },
+    TextEffectInfo { id: "glitch_rgb", name: "Glitch RGB", sample: "GLITCH", top_col: [255, 255, 255], bot_col: [0, 245, 255], accent_col: [255, 45, 95] },
+    TextEffectInfo { id: "extrude_3d", name: "3D Pop", sample: "3D POP", top_col: [255, 244, 92], bot_col: [255, 146, 36], accent_col: [220, 48, 72] },
+    TextEffectInfo { id: "sunset", name: "Sunset", sample: "SUNSET", top_col: [255, 102, 152], bot_col: [255, 210, 72], accent_col: [255, 92, 132] },
+    TextEffectInfo { id: "synthwave", name: "80s Synth", sample: "SYNTH", top_col: [255, 62, 196], bot_col: [48, 228, 255], accent_col: [168, 78, 255] },
+    TextEffectInfo { id: "fire", name: "Blaze Fire", sample: "BLAZE", top_col: [255, 58, 32], bot_col: [255, 248, 165], accent_col: [255, 125, 20] },
+    TextEffectInfo { id: "ice", name: "Frost Ice", sample: "FROST", top_col: [255, 255, 255], bot_col: [58, 172, 255], accent_col: [130, 232, 255] },
+    TextEffectInfo { id: "hollow", name: "Hollow Neon", sample: "OUTLINE", top_col: [18, 22, 28], bot_col: [18, 22, 28], accent_col: [0, 232, 238] },
+    TextEffectInfo { id: "retro_poster", name: "Retro Poster", sample: "VINTAGE", top_col: [255, 244, 214], bot_col: [240, 218, 174], accent_col: [215, 76, 54] },
+];
 
 pub struct FontEngine {
     pub builtin: Vec<FontEntry>,
+    pub english: Vec<FontEntry>,
     pub svn: Vec<FontEntry>,
     paths: HashMap<String, PathBuf>,
     cache: HashMap<String, Font>,
@@ -24,27 +53,52 @@ impl FontEngine {
         let builtin_defs = [
             ("sans", "Be Vietnam Sans", "BeVietnamPro-Regular.ttf"),
             ("sans_bold", "Be Vietnam Bold", "BeVietnamPro-Bold.ttf"),
-            ("serif_italic", "Playfair Italic (Nhấn)", "PlayfairDisplay-BoldItalic.ttf"),
+            ("serif_italic", "Playfair Italic", "PlayfairDisplay-BoldItalic.ttf"),
             ("serif_bold", "Playfair Bold", "PlayfairDisplay-Bold.ttf"),
             ("poetic_serif", "Cormorant Thơ mộng", "CormorantGaramond-SemiBoldItalic.ttf"),
-            ("charm", "Charm Viết tay đậm", "Charm-Bold.ttf"),
+            ("charm", "Charm Viết tay", "Charm-Bold.ttf"),
             ("dancing", "Dancing Script", "DancingScript-Bold.ttf"),
             ("script", "WindSong Thư pháp", "WindSong-Medium.ttf"),
-            ("anton", "Anton Mạnh (Impact)", "Anton-Regular.ttf"),
+            ("anton", "Anton Impact", "Anton-Regular.ttf"),
             ("wide_bold", "Unbounded Bản rộng", "Unbounded-Bold.ttf"),
-            ("thin", "Barlow Cao mảnh", "BarlowCondensed-ExtraLight.ttf"),
-            ("mono_italic", "JetBrains Mono Indie", "JetBrainsMono-Italic.ttf"),
+            ("thin", "Barlow Mảnh", "BarlowCondensed-ExtraLight.ttf"),
+            ("mono_italic", "JetBrains Mono", "JetBrainsMono-Italic.ttf"),
             ("jp_mincho", "Shippori Mincho (JP)", "ShipporiMincho-Medium.ttf"),
             ("jp_brush", "Yuji Syuku Cọ Nhật (JP)", "YujiSyuku-Regular.ttf"),
         ];
 
+        let english_defs = [
+            ("en_bebas", "Bebas Neue · Poster", "BebasNeue-Regular.ttf"),
+            ("en_cinzel", "Cinzel Bold · Cinema", "Cinzel-Bold.ttf"),
+            ("en_syne", "Syne ExtraBold · Y2K", "Syne-ExtraBold.ttf"),
+            ("en_orbitron", "Orbitron · Cyberpunk", "Orbitron-Bold.ttf"),
+            ("en_montserrat", "Montserrat Black · Viral", "Montserrat-Black.ttf"),
+            ("en_abril", "Abril Fatface · Vogue", "AbrilFatface-Regular.ttf"),
+            ("en_greatvibes", "Great Vibes · Signature", "GreatVibes-Regular.ttf"),
+            ("en_marker", "Permanent Marker · Street", "PermanentMarker-Regular.ttf"),
+            ("en_bungee", "Bungee · 3D Block", "Bungee-Regular.ttf"),
+            ("en_pacifico", "Pacifico · Retro Script", "Pacifico-Regular.ttf"),
+            ("en_blackops", "Black Ops · Stencil", "BlackOpsOne-Regular.ttf"),
+            ("en_monoton", "Monoton · 80s Neon", "Monoton-Regular.ttf"),
+            ("en_oswald", "Oswald Bold · Editorial", "Oswald-Bold.ttf"),
+        ];
+
         let mut builtin = Vec::new();
+        let mut english = Vec::new();
         let mut paths = HashMap::new();
+
         for (id, label, file) in builtin_defs {
             let p = builtin_dir.join(file);
             if p.exists() {
                 paths.insert(id.to_string(), p.clone());
-                builtin.push(FontEntry { id: id.into(), label: label.into(), path: p, is_svn: false });
+                builtin.push(FontEntry { id: id.into(), label: label.into(), path: p, group: "VN/JP" });
+            }
+        }
+        for (id, label, file) in english_defs {
+            let p = builtin_dir.join(file);
+            if p.exists() {
+                paths.insert(id.to_string(), p.clone());
+                english.push(FontEntry { id: id.into(), label: label.into(), path: p, group: "EN" });
             }
         }
 
@@ -74,12 +128,12 @@ impl FontEngine {
                         .trim_end_matches(".OTF")
                         .to_string();
                     paths.insert(id.clone(), p.clone());
-                    svn.push(FontEntry { id, label, path: p, is_svn: true });
+                    svn.push(FontEntry { id, label, path: p, group: "SVN" });
                 }
             }
         }
 
-        Self { builtin, svn, paths, cache: HashMap::new() }
+        Self { builtin, english, svn, paths, cache: HashMap::new() }
     }
 
     pub fn load_ui_vietnamese_font_bytes(&self) -> Option<Vec<u8>> {
@@ -105,23 +159,14 @@ impl FontEngine {
         None
     }
 
-    pub fn get_font(&mut self, id: &str) -> Option<&Font> {
-        let resolved_id = if self.paths.contains_key(id) {
-            id.to_string()
-        } else if self.paths.contains_key("sans") {
-            "sans".to_string()
-        } else {
-            return None;
-        };
-        if !self.cache.contains_key(&resolved_id) {
-            let p = self.paths.get(&resolved_id)?.clone();
-            if let Ok(bytes) = fs::read(&p) {
-                if let Ok(font) = Font::from_bytes(bytes, FontSettings::default()) {
-                    self.cache.insert(resolved_id.clone(), font);
-                }
-            }
-        }
-        self.cache.get(&resolved_id)
+    pub fn font_label<'a>(&'a self, id: &'a str) -> &'a str {
+        self.english
+            .iter()
+            .chain(self.builtin.iter())
+            .chain(self.svn.iter())
+            .find(|f| f.id == id)
+            .map(|f| f.label.as_str())
+            .unwrap_or(id)
     }
 
     fn ensure_loaded(&mut self, id: &str) -> String {
@@ -135,7 +180,6 @@ impl FontEngine {
                 }
             }
         }
-        // Also ensure fallback fonts are loaded for CJK/VN fallback
         for fb in ["sans", "jp_mincho"] {
             if !self.cache.contains_key(fb) {
                 if let Some(p) = self.paths.get(fb).cloned() {
@@ -154,8 +198,7 @@ impl FontEngine {
         let mut w = 0.0_f32;
         let chars: Vec<char> = text.chars().collect();
         for (i, &ch) in chars.iter().enumerate() {
-            let f = self.pick_font_for_char(font_id, ch);
-            if let Some(font) = f {
+            if let Some(font) = self.pick_font_for_char(font_id, ch) {
                 let m = font.metrics(ch, size);
                 w += m.advance_width;
                 if i + 1 < chars.len() {
@@ -180,8 +223,6 @@ impl FontEngine {
         self.cache.get("sans")
     }
 
-    /// Composite all active lyric cues at timeline `t` directly onto an RGBA framebuffer (`w * h * 4`).
-    /// Returns optional bounding box `(cx, cy, bw, bh)` of `selected_id` for CapCut selection frame!
     pub fn render_lyrics_onto(
         &mut self,
         cues: &[LyricCue],
@@ -237,7 +278,6 @@ impl FontEngine {
             return None;
         }
 
-        // Optional blackout tint
         if cue.blackout > 0.01 {
             let bo = clamp_f64(cue.blackout * master_alpha as f64, 0.0, 1.0) as f32;
             let inv = 1.0 - bo;
@@ -248,7 +288,6 @@ impl FontEngine {
             }
         }
 
-        // Pre-ensure all referenced fonts are loaded
         let base_font_id = self.ensure_loaded(&cue.base_font);
         let ov_font_id = cue.overlay_font.as_deref().map(|s| self.ensure_loaded(s));
         let mut tok_fonts: Vec<String> = Vec::with_capacity(cue.tokens.len());
@@ -306,7 +345,7 @@ impl FontEngine {
                 self.draw_styled_text(
                     rgba, w, h, fid, osz, ov_txt, cx - ow * 0.5, baseline_y,
                     ocol, oglow, (cue.overlay_glow_radius.unwrap_or(18.0) * kf.glow) as f32 * scale_f,
-                    oalpha, 0.0, [0, 0, 0], 0.0, false, false, false,
+                    oalpha, 0.0, [0, 0, 0], 0.0, false, false, false, "none",
                 );
             }
         }
@@ -325,7 +364,7 @@ impl FontEngine {
                 self.draw_styled_text(
                     rgba, w, h, &acc_fonts[i], asz, &acc.text, ax, ay,
                     acol, aglow, (acc.glow_radius.unwrap_or(16.0) * kf.glow) as f32 * scale_f,
-                    aalpha, 0.0, [0, 0, 0], 0.0, false, false, false,
+                    aalpha, 0.0, [0, 0, 0], 0.0, false, false, false, "none",
                 );
             }
         }
@@ -377,11 +416,7 @@ impl FontEngine {
             }
         }
 
-        if box_w > 0.0 {
-            Some((cx, cy, box_w, box_h))
-        } else {
-            None
-        }
+        if box_w > 0.0 { Some((cx, cy, box_w, box_h)) } else { None }
     }
 
     #[allow(clippy::too_many_arguments)]
@@ -407,9 +442,10 @@ impl FontEngine {
         let sw = (tk.stroke_width.unwrap_or(0.0) as f32) * scale_f;
         let scol = parse_hex_color(tk.stroke_color.as_deref().unwrap_or("#000000"));
         let is_bold = tk.bold || tk.weight.unwrap_or(400) >= 700;
+        let fx = tk.effect.as_deref().unwrap_or("none");
         self.draw_styled_text(
             rgba, w, h, font_id, size, txt, x, baseline_y,
-            col, gcol, grad, alpha, sw, scol, ls, is_bold, tk.italic, tk.underline,
+            col, gcol, grad, alpha, sw, scol, ls, is_bold, tk.italic, tk.underline, fx,
         );
     }
 
@@ -434,11 +470,11 @@ impl FontEngine {
         bold: bool,
         italic: bool,
         underline: bool,
+        effect: &str,
     ) {
         if alpha <= 0.01 || text.is_empty() {
             return;
         }
-        // Rasterize all glyphs into a tight local alpha mask first so glow & stroke are blazing fast!
         struct PlacedGlyph {
             gx: i32,
             gy: i32,
@@ -473,13 +509,18 @@ impl FontEngine {
 
         let glow_r = (glow_radius.round() as i32).clamp(0, 22);
         let stroke_r = (stroke_width.round() as i32).clamp(0, 8);
-        let pad = glow_r.max(stroke_r) + 4;
+        let fx_pad = if effect != "none" { 18 } else { 4 };
+        let pad = glow_r.max(stroke_r).max(fx_pad) + 4;
         let bx0 = min_x - pad;
         let by0 = min_y - pad;
         let bw = ((max_x - min_x) + pad * 2).max(1) as usize;
         let bh = ((max_y - min_y) + pad * 2).max(1) as usize;
-        let mut mask = vec![0u8; bw * bh];
+        let glyph_y0 = (min_y - by0).max(0) as usize;
+        let glyph_h = (max_y - min_y).max(1) as usize;
+        let glyph_x0 = (min_x - bx0).max(0) as usize;
+        let glyph_w = (max_x - min_x).max(1) as usize;
 
+        let mut mask = vec![0u8; bw * bh];
         let shear = if italic { 0.22_f32 } else { 0.0 };
         for g in &glyphs {
             for ry in 0..g.gh {
@@ -502,30 +543,194 @@ impl FontEngine {
             }
         }
 
-        // 1. Fast separable box-blur neon glow (2 passes ≈ smooth Gaussian!)
-        if glow_r > 0 {
+        // Helper for separable bloom
+        let paint_bloom = |rgba: &mut [u8], col: [u8; 3], rad: usize, strength: f32| {
             let mut gbuf = mask.clone();
             let mut tmp = vec![0u8; bw * bh];
-            let r = (glow_r as usize).max(1);
+            let r = rad.clamp(1, 22);
             box_blur_h(&gbuf, bw, bh, r, &mut tmp);
             box_blur_v(&tmp, bw, bh, r, &mut gbuf);
-            // Composite glow
-            blit_mask(rgba, w, h, &gbuf, bw, bh, bx0, by0, glow_color, (alpha * 0.92).min(1.0));
+            blit_mask(rgba, w, h, &gbuf, bw, bh, bx0, by0, col, (alpha * strength).min(1.0));
+        };
+
+        // --- Studio Text Effects Pipeline ---
+        match effect {
+            "chrome" => {
+                // Soft ice-blue outer aura + metallic beveled edge + specular horizon chrome gradient
+                paint_bloom(rgba, [130, 195, 255], (glow_r as usize).max(8), 0.55);
+                let depth = (size * 0.045).round().clamp(2.0, 6.0) as i32;
+                for d in (1..=depth).rev() {
+                    blit_mask(rgba, w, h, &mask, bw, bh, bx0 + d, by0 + d, [22, 30, 44], alpha * 0.72);
+                }
+                let rim = dilate_mask(&mask, bw, bh, 2);
+                blit_mask(rgba, w, h, &rim, bw, bh, bx0, by0, [34, 44, 62], alpha * 0.9);
+                blit_mask_shaded(rgba, w, h, &mask, bw, bh, bx0, by0, alpha, |_mx, my| {
+                    let t = ((my as f32 - glyph_y0 as f32) / glyph_h as f32).clamp(0.0, 1.0);
+                    // Classic 3D metallic horizon reflection band
+                    if t < 0.28 {
+                        lerp_rgb([255, 255, 255], [195, 218, 242], t / 0.28)
+                    } else if t < 0.50 {
+                        lerp_rgb([195, 218, 242], [58, 72, 96], (t - 0.28) / 0.22)
+                    } else if t < 0.58 {
+                        lerp_rgb([46, 56, 78], [250, 253, 255], (t - 0.50) / 0.08)
+                    } else {
+                        lerp_rgb([230, 242, 255], [108, 128, 158], (t - 0.58) / 0.42)
+                    }
+                });
+            }
+            "gold" => {
+                // Luxury Hollywood Gold: warm amber glow + deep bronze 3D bevel + gold metallic shimmer
+                paint_bloom(rgba, [255, 184, 48], (glow_r as usize).max(10), 0.65);
+                let depth = (size * 0.05).round().clamp(2.0, 7.0) as i32;
+                for d in (1..=depth).rev() {
+                    blit_mask(rgba, w, h, &mask, bw, bh, bx0 + d, by0 + d, [72, 42, 8], alpha * 0.85);
+                }
+                let rim = dilate_mask(&mask, bw, bh, 2);
+                blit_mask(rgba, w, h, &rim, bw, bh, bx0, by0, [98, 60, 14], alpha * 0.92);
+                blit_mask_shaded(rgba, w, h, &mask, bw, bh, bx0, by0, alpha, |_mx, my| {
+                    let t = ((my as f32 - glyph_y0 as f32) / glyph_h as f32).clamp(0.0, 1.0);
+                    if t < 0.35 {
+                        lerp_rgb([255, 250, 210], [255, 206, 78], t / 0.35)
+                    } else if t < 0.55 {
+                        lerp_rgb([255, 206, 78], [168, 106, 20], (t - 0.35) / 0.20)
+                    } else if t < 0.72 {
+                        lerp_rgb([168, 106, 20], [255, 232, 142], (t - 0.55) / 0.17)
+                    } else {
+                        lerp_rgb([255, 232, 142], [196, 134, 34], (t - 0.72) / 0.28)
+                    }
+                });
+            }
+            "neon_cyan" => {
+                // Double-pass electric cyan neon tube
+                paint_bloom(rgba, [0, 165, 255], 16, 0.78);
+                paint_bloom(rgba, [0, 245, 250], 7, 0.95);
+                let rim = dilate_mask(&mask, bw, bh, 2);
+                blit_mask(rgba, w, h, &rim, bw, bh, bx0, by0, [20, 242, 248], alpha * 0.85);
+                blit_mask(rgba, w, h, &mask, bw, bh, bx0, by0, [240, 255, 255], alpha);
+            }
+            "neon_pink" => {
+                // Tokyo Cyberpunk Hot Magenta double neon bloom
+                paint_bloom(rgba, [160, 20, 255], 16, 0.75);
+                paint_bloom(rgba, [255, 42, 182], 7, 0.95);
+                let rim = dilate_mask(&mask, bw, bh, 2);
+                blit_mask(rgba, w, h, &rim, bw, bh, bx0, by0, [255, 92, 208], alpha * 0.88);
+                blit_mask(rgba, w, h, &mask, bw, bh, bx0, by0, [255, 240, 252], alpha);
+            }
+            "glitch_rgb" => {
+                // Chromatic Aberration RGB Split (TikTok / Edgy English Edit look)
+                let shift = (size * 0.065).round().clamp(3.0, 9.0) as i32;
+                paint_bloom(rgba, [0, 220, 255], 6, 0.45);
+                blit_mask(rgba, w, h, &mask, bw, bh, bx0 - shift, by0 - 1, [0, 245, 255], alpha * 0.90);
+                blit_mask(rgba, w, h, &mask, bw, bh, bx0 + shift, by0 + 1, [255, 32, 92], alpha * 0.90);
+                blit_mask(rgba, w, h, &mask, bw, bh, bx0, by0, [255, 255, 255], alpha);
+            }
+            "extrude_3d" => {
+                // Bold Diagonal 3D Block Extrusion + Crisp Dark Outline + Vivid Front
+                paint_bloom(rgba, [255, 120, 40], 8, 0.45);
+                let depth = (size * 0.11).round().clamp(4.0, 12.0) as i32;
+                for d in (1..=depth).rev() {
+                    let frac = d as f32 / depth as f32;
+                    let ext_col = lerp_rgb([225, 58, 78], [72, 14, 34], frac);
+                    blit_mask(rgba, w, h, &mask, bw, bh, bx0 + d, by0 + d, ext_col, alpha * 0.96);
+                }
+                let rim = dilate_mask(&mask, bw, bh, 2);
+                blit_mask(rgba, w, h, &rim, bw, bh, bx0, by0, [20, 12, 24], alpha);
+                blit_mask_shaded(rgba, w, h, &mask, bw, bh, bx0, by0, alpha, |_mx, my| {
+                    let t = ((my as f32 - glyph_y0 as f32) / glyph_h as f32).clamp(0.0, 1.0);
+                    lerp_rgb([255, 252, 130], [255, 168, 42], t)
+                });
+            }
+            "sunset" => {
+                paint_bloom(rgba, [255, 88, 135], (glow_r as usize).max(10), 0.72);
+                blit_mask(rgba, w, h, &mask, bw, bh, bx0 + 2, by0 + 3, [28, 6, 22], alpha * 0.75);
+                blit_mask_shaded(rgba, w, h, &mask, bw, bh, bx0, by0, alpha, |mx, my| {
+                    let tx = ((mx as f32 - glyph_x0 as f32) / glyph_w as f32).clamp(0.0, 1.0);
+                    let ty = ((my as f32 - glyph_y0 as f32) / glyph_h as f32).clamp(0.0, 1.0);
+                    let t = (tx * 0.65 + ty * 0.35).clamp(0.0, 1.0);
+                    if t < 0.5 {
+                        lerp_rgb([255, 78, 152], [255, 138, 72], t * 2.0)
+                    } else {
+                        lerp_rgb([255, 138, 72], [255, 232, 92], (t - 0.5) * 2.0)
+                    }
+                });
+            }
+            "synthwave" => {
+                paint_bloom(rgba, [182, 52, 255], (glow_r as usize).max(12), 0.80);
+                blit_mask(rgba, w, h, &mask, bw, bh, bx0 + 2, by0 + 3, [18, 6, 36], alpha * 0.80);
+                blit_mask_shaded(rgba, w, h, &mask, bw, bh, bx0, by0, alpha, |mx, _my| {
+                    let tx = ((mx as f32 - glyph_x0 as f32) / glyph_w as f32).clamp(0.0, 1.0);
+                    if tx < 0.5 {
+                        lerp_rgb([255, 58, 198], [156, 86, 255], tx * 2.0)
+                    } else {
+                        lerp_rgb([156, 86, 255], [46, 236, 255], (tx - 0.5) * 2.0)
+                    }
+                });
+            }
+            "fire" => {
+                paint_bloom(rgba, [255, 76, 18], (glow_r as usize).max(12), 0.82);
+                blit_mask(rgba, w, h, &mask, bw, bh, bx0 + 1, by0 + 2, [42, 8, 0], alpha * 0.8);
+                blit_mask_shaded(rgba, w, h, &mask, bw, bh, bx0, by0, alpha, |_mx, my| {
+                    let ty = ((my as f32 - glyph_y0 as f32) / glyph_h as f32).clamp(0.0, 1.0);
+                    if ty < 0.45 {
+                        lerp_rgb([255, 48, 22], [255, 146, 20], ty / 0.45)
+                    } else {
+                        lerp_rgb([255, 146, 20], [255, 252, 186], (ty - 0.45) / 0.55)
+                    }
+                });
+            }
+            "ice" => {
+                paint_bloom(rgba, [92, 212, 255], (glow_r as usize).max(10), 0.75);
+                let rim = dilate_mask(&mask, bw, bh, 1);
+                blit_mask(rgba, w, h, &rim, bw, bh, bx0, by0, [18, 66, 118], alpha * 0.78);
+                blit_mask_shaded(rgba, w, h, &mask, bw, bh, bx0, by0, alpha, |_mx, my| {
+                    let ty = ((my as f32 - glyph_y0 as f32) / glyph_h as f32).clamp(0.0, 1.0);
+                    if ty < 0.45 {
+                        lerp_rgb([255, 255, 255], [176, 238, 255], ty / 0.45)
+                    } else {
+                        lerp_rgb([176, 238, 255], [48, 148, 255], (ty - 0.45) / 0.55)
+                    }
+                });
+            }
+            "hollow" => {
+                // Hollow Luminous Outline (transparent center, crisp glowing ring!)
+                let ring_r = (stroke_r as usize).max(2).clamp(2, 5);
+                let dilated = dilate_mask(&mask, bw, bh, ring_r);
+                let mut ring = vec![0u8; bw * bh];
+                for i in 0..ring.len() {
+                    ring[i] = dilated[i].saturating_sub(mask[i]);
+                }
+                let mut gbuf = ring.clone();
+                let mut tmp = vec![0u8; bw * bh];
+                let gr = (glow_r as usize).clamp(4, 14);
+                box_blur_h(&gbuf, bw, bh, gr, &mut tmp);
+                box_blur_v(&tmp, bw, bh, gr, &mut gbuf);
+                blit_mask(rgba, w, h, &gbuf, bw, bh, bx0, by0, glow_color, (alpha * 0.9).min(1.0));
+                blit_mask(rgba, w, h, &ring, bw, bh, bx0, by0, color, alpha);
+            }
+            "retro_poster" => {
+                // Editorial Vintage Poster: crisp zero-blur hard drop shadow + warm cream face
+                let sh = (size * 0.08).round().clamp(3.0, 8.0) as i32;
+                blit_mask(rgba, w, h, &mask, bw, bh, bx0 + sh + 1, by0 + sh + 1, [18, 12, 14], alpha * 0.92);
+                blit_mask(rgba, w, h, &mask, bw, bh, bx0 + sh - 1, by0 + sh - 1, [216, 74, 52], alpha * 0.95);
+                let rim = dilate_mask(&mask, bw, bh, 1);
+                blit_mask(rgba, w, h, &rim, bw, bh, bx0, by0, [24, 18, 20], alpha * 0.85);
+                blit_mask(rgba, w, h, &mask, bw, bh, bx0, by0, [255, 244, 214], alpha);
+            }
+            _ => {
+                // Default solid + neon glow + optional stroke
+                if glow_r > 0 {
+                    paint_bloom(rgba, glow_color, glow_r as usize, 0.92);
+                }
+                blit_mask(rgba, w, h, &mask, bw, bh, bx0 + 1, by0 + 2, [0, 0, 0], alpha * 0.65);
+                if stroke_r > 0 {
+                    let smask = dilate_mask(&mask, bw, bh, stroke_r as usize);
+                    blit_mask(rgba, w, h, &smask, bw, bh, bx0, by0, stroke_color, alpha);
+                }
+                blit_mask(rgba, w, h, &mask, bw, bh, bx0, by0, color, alpha);
+            }
         }
 
-        // 2. Subtle dark drop shadow for crisp readability over bright frames
-        blit_mask(rgba, w, h, &mask, bw, bh, bx0 + 1, by0 + 2, [0, 0, 0], alpha * 0.65);
-
-        // 3. Optional Outline Stroke
-        if stroke_r > 0 {
-            let smask = dilate_mask(&mask, bw, bh, stroke_r as usize);
-            blit_mask(rgba, w, h, &smask, bw, bh, bx0, by0, stroke_color, alpha);
-        }
-
-        // 4. Main crisp glyph fill
-        blit_mask(rgba, w, h, &mask, bw, bh, bx0, by0, color, alpha);
-
-        // 5. Optional Underline
+        // Optional Underline
         if underline {
             let uy = (baseline_y + 4.0).round() as i32;
             let uh = (size * 0.055).max(2.0).round() as i32;
@@ -539,6 +744,16 @@ impl FontEngine {
             }
         }
     }
+}
+
+#[inline]
+fn lerp_rgb(a: [u8; 3], b: [u8; 3], t: f32) -> [u8; 3] {
+    let t = t.clamp(0.0, 1.0);
+    [
+        (a[0] as f32 + (b[0] as f32 - a[0] as f32) * t).round() as u8,
+        (a[1] as f32 + (b[1] as f32 - a[1] as f32) * t).round() as u8,
+        (a[2] as f32 + (b[2] as f32 - a[2] as f32) * t).round() as u8,
+    ]
 }
 
 fn box_blur_h(src: &[u8], w: usize, h: usize, r: usize, tmp: &mut [u8]) {
@@ -628,6 +843,36 @@ fn blit_mask(
     }
 }
 
+#[allow(clippy::too_many_arguments)]
+fn blit_mask_shaded<F: Fn(usize, usize) -> [u8; 3]>(
+    rgba: &mut [u8],
+    w: usize,
+    h: usize,
+    mask: &[u8],
+    mw: usize,
+    mh: usize,
+    ox: i32,
+    oy: i32,
+    alpha: f32,
+    shader: F,
+) {
+    for my in 0..mh {
+        let dy = oy + my as i32;
+        if dy < 0 || dy >= h as i32 { continue; }
+        let drow = dy as usize * w;
+        let mrow = my * mw;
+        for mx in 0..mw {
+            let mv = mask[mrow + mx];
+            if mv == 0 { continue; }
+            let dx = ox + mx as i32;
+            if dx < 0 || dx >= w as i32 { continue; }
+            let col = shader(mx, my);
+            let a = (mv as f32 / 255.0) * alpha;
+            blend_pixel(rgba, (drow + dx as usize) * 4, col, a);
+        }
+    }
+}
+
 #[inline]
 fn blend_pixel(rgba: &mut [u8], off: usize, col: [u8; 3], a: f32) {
     let inv = 1.0 - a;
@@ -664,6 +909,36 @@ fn draw_rounded_rect(
             if dx * dx + dy * dy <= r * r {
                 blend_pixel(rgba, (y * w + x) * 4, col, alpha);
             }
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::path::PathBuf;
+
+    #[test]
+    fn english_fonts_and_all_text_effects_render() {
+        let user = std::env::var("USERPROFILE").unwrap_or_else(|_| r"C:\Users\ACER".into());
+        let fonts_dir = PathBuf::from(&user)
+            .join(".gemini").join("antigravity").join("scratch").join("vibecut-studio").join("fonts");
+        if !fonts_dir.exists() {
+            return;
+        }
+        let mut fe = FontEngine::new(&fonts_dir, Path::new("__no_svn__"));
+        assert!(fe.english.len() >= 12, "expected >=12 English display fonts, got {}", fe.english.len());
+        let fid = fe.ensure_loaded(&fe.english[0].id.clone());
+        let (w, h) = (320usize, 120usize);
+        for fx in TEXT_EFFECTS {
+            let mut buf = vec![0u8; w * h * 4];
+            fe.draw_styled_text(
+                &mut buf, w, h, &fid, 48.0, "VIBECUT", 20.0, 82.0,
+                [255, 255, 255], [0, 229, 255], 12.0, 1.0, 2.0, [0, 0, 0],
+                2.0, true, false, false, fx.id,
+            );
+            let lit = buf.chunks_exact(4).filter(|p| p[0] > 0 || p[1] > 0 || p[2] > 0).count();
+            assert!(lit > 40, "effect '{}' rendered too few pixels ({})", fx.id, lit);
         }
     }
 }

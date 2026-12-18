@@ -189,6 +189,8 @@ pub struct LyricToken {
     pub stroke_color: Option<String>,
     #[serde(default)]
     pub letter_spacing: Option<f64>,
+    #[serde(default)]
+    pub effect: Option<String>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, Default)]
@@ -632,6 +634,7 @@ pub fn default_token(text: &str, appear_offset: f64) -> LyricToken {
         stroke_width: Some(0.0),
         stroke_color: Some("#000000".into()),
         letter_spacing: Some(0.0),
+        effect: None,
     }
 }
 
