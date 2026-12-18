@@ -2,6 +2,7 @@ use serde::{Deserialize, Serialize};
 use std::collections::VecDeque;
 use std::fs;
 use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicU64, Ordering};
 use std::time::{SystemTime, UNIX_EPOCH};
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -30,7 +31,6 @@ fn def_normal() -> String { "normal".to_string() }
 fn def_none() -> String { "none".to_string() }
 fn def_line() -> String { "line".to_string() }
 fn def_sans() -> String { "sans".to_string() }
-fn def_white() -> String { "#ffffff".to_string() }
 fn def_black() -> String { "#000000".to_string() }
 fn def_base_size() -> f64 { 42.0 }
 fn def_plate_radius() -> f64 { 10.0 }
@@ -359,12 +359,15 @@ pub struct AnimEval {
     pub glow: f64,
 }
 
+static UID_SEQ: AtomicU64 = AtomicU64::new(1);
+
 pub fn uid(prefix: &str) -> String {
-    let ns = SystemTime::now()
+    let ms = SystemTime::now()
         .duration_since(UNIX_EPOCH)
-        .map(|d| d.as_nanos())
+        .map(|d| d.as_millis() as u64)
         .unwrap_or(0);
-    format!("{}_{:x}", prefix, ns & 0xFFFF_FFFF_FFFF)
+    let seq = UID_SEQ.fetch_add(1, Ordering::Relaxed);
+    format!("{}_{:x}_{:x}", prefix, ms & 0xFFFF_FFFF, seq)
 }
 
 pub fn clamp_f64(v: f64, lo: f64, hi: f64) -> f64 {
@@ -508,6 +511,16 @@ pub fn aspect_dims(aspect: &str) -> (u32, u32) {
         "1:1" => (1080, 1080),
         _ => (960, 720),
     }
+}
+
+/// Aspect-preserving preview buffer dimensions bounded within 960x720 (always even for FFmpeg/YUV).
+pub fn preview_dims(settings_w: u32, settings_h: u32) -> (usize, usize) {
+    let sw = settings_w.max(2) as f64;
+    let sh = settings_h.max(2) as f64;
+    let scale = (960.0 / sw).min(720.0 / sh).min(1.0);
+    let pw = (((sw * scale) / 2.0).round() as usize * 2).max(2);
+    let ph = (((sh * scale) / 2.0).round() as usize * 2).max(2);
+    (pw, ph)
 }
 
 pub fn parse_srt_or_lrc(content: &str) -> Vec<LyricCue> {
@@ -732,7 +745,14 @@ impl ProjectStore {
         let safe_id: String = self.project.id.chars().map(|c| if c.is_ascii_alphanumeric() || c == '_' || c == '-' { c } else { '_' }).collect();
         let fp = self.projects_dir.join(format!("{}.json", if safe_id.is_empty() { "project" } else { &safe_id }));
         if let Ok(json) = serde_json::to_string_pretty(&self.project) {
-            let _ = fs::write(fp, json);
+            // Write atomically via temp file + rename so crashes never truncate the project file
+            let tmp = fp.with_extension("json.tmp");
+            if fs::write(&tmp, &json).is_ok() {
+                if fs::rename(&tmp, &fp).is_err() {
+                    let _ = fs::write(&fp, &json);
+                    let _ = fs::remove_file(&tmp);
+                }
+            }
         }
     }
 
@@ -962,19 +982,19 @@ impl ProjectStore {
     }
 
     pub fn delete_item(&mut self, id: &str) -> bool {
-        let before = self.project.lyrics_track.len() + self.project.video_track.len() + self.project.audio_track.len();
+        let exists = self.project.lyrics_track.iter().any(|c| c.id == id)
+            || self.project.video_track.iter().any(|c| c.id == id)
+            || self.project.audio_track.iter().any(|c| c.id == id);
+        if !exists {
+            return false;
+        }
         self.snapshot_undo();
         self.project.lyrics_track.retain(|c| c.id != id);
         self.project.video_track.retain(|c| c.id != id);
         self.project.audio_track.retain(|c| c.id != id);
-        let after = self.project.lyrics_track.len() + self.project.video_track.len() + self.project.audio_track.len();
-        if after < before {
-            self.persist();
-            self.set_toast("Đã xóa đoạn", false);
-            true
-        } else {
-            false
-        }
+        self.persist();
+        self.set_toast("Đã xóa đoạn", false);
+        true
     }
 }
 
@@ -986,4 +1006,76 @@ pub fn find_existing_path(candidates: &[&str]) -> PathBuf {
         }
     }
     PathBuf::from(candidates[0])
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::collections::HashSet;
+
+    #[test]
+    fn uid_is_unique_under_rapid_loop_and_srt_import() {
+        let mut seen = HashSet::new();
+        for _ in 0..100 {
+            assert!(seen.insert(uid("l")), "uid collision detected");
+        }
+        let srt = "1\n00:00:00,500 --> 00:00:02,000\nXin chào thế giới\n\n2\n00:00:02,100 --> 00:00:04,000\nCâu thứ hai\n";
+        let cues = parse_srt_or_lrc(srt);
+        assert_eq!(cues.len(), 2);
+        assert_ne!(cues[0].id, cues[1].id);
+        assert!((cues[0].start - 0.5).abs() < 1e-3);
+        assert!((cues[0].duration - 1.5).abs() < 1e-3);
+
+        let lrc = "[00:01.20]Dòng một\n[00:03.50]Dòng hai\n";
+        let lcues = parse_srt_or_lrc(lrc);
+        assert_eq!(lcues.len(), 2);
+        assert_ne!(lcues[0].id, lcues[1].id);
+        assert!((lcues[0].duration - 2.3).abs() < 1e-2);
+    }
+
+    #[test]
+    fn preview_dims_preserves_aspect_ratio_for_all_presets() {
+        for asp in ["4:3", "16:9", "9:16", "1:1"] {
+            let (sw, sh) = aspect_dims(asp);
+            let (pw, ph) = preview_dims(sw, sh);
+            assert!(pw <= 960 && ph <= 720);
+            assert_eq!(pw % 2, 0);
+            assert_eq!(ph % 2, 0);
+            let orig_r = sw as f64 / sh as f64;
+            let prev_r = pw as f64 / ph as f64;
+            assert!((orig_r - prev_r).abs() < 0.015, "aspect {} distorted: {} vs {}", asp, orig_r, prev_r);
+        }
+    }
+
+    #[test]
+    fn split_duplicate_delete_and_undo_redo_cycle() {
+        let tmp_dir = std::env::temp_dir().join(format!("vibecut_test_{}", uid("d")));
+        let mut store = ProjectStore::new(tmp_dir.join("p"), tmp_dir.join("e"));
+        store.project = Project::default();
+        store.project.id = "test_proj".into();
+        let c = make_simple_cue(0.0, 4.0, "Một hai ba bốn");
+        let cid = c.id.clone();
+        store.project.lyrics_track.push(c);
+
+        let (trk, rid) = store.split_item(&cid, 2.0).expect("split ok");
+        assert_eq!(trk, TrackKind::Lyrics);
+        assert_eq!(store.project.lyrics_track.len(), 2);
+        assert_ne!(cid, rid);
+
+        let (_, dup_id) = store.duplicate_item(&rid).expect("dup ok");
+        assert_eq!(store.project.lyrics_track.len(), 3);
+
+        let undo_before = store.undo_stack.len();
+        assert!(!store.delete_item("non_existent_id"));
+        assert_eq!(store.undo_stack.len(), undo_before, "failed delete must not pollute undo stack");
+
+        assert!(store.delete_item(&dup_id));
+        assert_eq!(store.project.lyrics_track.len(), 2);
+        assert!(store.undo());
+        assert_eq!(store.project.lyrics_track.len(), 3);
+        assert!(store.redo());
+        assert_eq!(store.project.lyrics_track.len(), 2);
+
+        let _ = fs::remove_dir_all(&tmp_dir);
+    }
 }

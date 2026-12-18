@@ -1,5 +1,5 @@
 use crate::fonts::FontEngine;
-use crate::model::{eval_keyframes, ExportProgress, MediaItem, Project, ProjectStore, VideoClip};
+use crate::model::{eval_keyframes, preview_dims, ExportProgress, MediaItem, Project, ProjectStore, VideoClip};
 use rodio::{OutputStream, OutputStreamHandle, Sink};
 use std::collections::HashMap;
 use std::fs::{self, File};
@@ -97,7 +97,6 @@ pub struct DecodedFrame {
     pub height: usize,
     pub rgba: Vec<u8>,
     pub media_id: String,
-    pub src_t: f64,
     pub generation: u64,
 }
 
@@ -122,6 +121,10 @@ pub struct VideoDecoder {
     last_media: String,
     last_t: f64,
     last_playing: bool,
+    last_w: usize,
+    last_h: usize,
+    last_freeze: bool,
+    last_speed: f64,
 }
 
 impl VideoDecoder {
@@ -160,6 +163,7 @@ impl VideoDecoder {
                                 || cur.width != d.width
                                 || cur.height != d.height
                                 || cur.seek_nonce != d.seek_nonce
+                                || (cur.speed - d.speed).abs() > 0.01
                         }
                     };
                     if need_restart {
@@ -212,7 +216,6 @@ impl VideoDecoder {
                                 height: cur.height,
                                 rgba: buf,
                                 media_id: cur.media_id.clone(),
-                                src_t: cur.src_t + (*fidx as f64) / 30.0,
                                 generation: gen_counter,
                             });
                             if let Some(ref ctx) = *ctx_bg.lock().unwrap() {
@@ -241,7 +244,6 @@ impl VideoDecoder {
                                 height: d.height,
                                 rgba,
                                 media_id: d.media_id.clone(),
-                                src_t: d.src_t,
                                 generation: gen_counter,
                             });
                             if let Some(ref ctx) = *ctx_bg.lock().unwrap() {
@@ -267,12 +269,20 @@ impl VideoDecoder {
             last_media: String::new(),
             last_t: -999.0,
             last_playing: false,
+            last_w: 0,
+            last_h: 0,
+            last_freeze: false,
+            last_speed: 1.0,
         }
     }
 
     pub fn request(&mut self, media_id: &str, path: &str, src_t: f64, width: usize, height: usize, playing: bool, speed: f64, freeze: bool) {
         let jumped = self.last_media != media_id
             || self.last_playing != playing
+            || self.last_w != width
+            || self.last_h != height
+            || self.last_freeze != freeze
+            || (self.last_speed - speed).abs() > 0.01
             || (!playing && (self.last_t - src_t).abs() > 0.03)
             || (playing && (self.last_t - src_t).abs() > 0.65);
 
@@ -281,6 +291,10 @@ impl VideoDecoder {
             self.last_media = media_id.to_string();
             self.last_t = src_t;
             self.last_playing = playing;
+            self.last_w = width;
+            self.last_h = height;
+            self.last_freeze = freeze;
+            self.last_speed = speed;
             *self.req.lock().unwrap() = Some(DecodeRequest {
                 media_id: media_id.to_string(),
                 path: path.to_string(),
@@ -587,10 +601,24 @@ fn box_blur_rgba(rgba: &mut [u8], w: usize, h: usize, radius: usize) {
     }
 }
 
-/// Apply fast native Rust video grading, studio color filters, blur, flip, vignette, and transitions to RGBA frame in-place.
+/// Apply fast native Rust video grading, studio color filters, blur, RGB glitch, flip, keyframe transform,
+/// vignette, and transitions to RGBA frame in-place. Shared identically by Preview and MP4 Export!
 pub fn apply_video_fx_rgba(rgba: &mut [u8], w: usize, h: usize, clip: &VideoClip, rel_t: f64) {
-    // Flip H / Flip V
-    if clip.flip_h {
+    apply_video_fx_rgba_opts(rgba, w, h, clip, rel_t, 1.0, true);
+}
+
+pub fn apply_video_fx_rgba_opts(
+    rgba: &mut [u8],
+    w: usize,
+    h: usize,
+    clip: &VideoClip,
+    rel_t: f64,
+    res_scale: f32,
+    apply_flips: bool,
+) {
+    let rs = res_scale.clamp(0.25, 8.0);
+    // Flip H / Flip V (skip when FFmpeg base already flipped)
+    if apply_flips && clip.flip_h {
         for y in 0..h {
             let row = y * w * 4;
             for x in 0..(w / 2) {
@@ -600,7 +628,7 @@ pub fn apply_video_fx_rgba(rgba: &mut [u8], w: usize, h: usize, clip: &VideoClip
             }
         }
     }
-    if clip.flip_v {
+    if apply_flips && clip.flip_v {
         for y in 0..(h / 2) {
             let ra = y * w * 4;
             let rb = (h - 1 - y) * w * 4;
@@ -608,8 +636,47 @@ pub fn apply_video_fx_rgba(rgba: &mut [u8], w: usize, h: usize, clip: &VideoClip
         }
     }
 
+    // Video Keyframe Transform (position X/Y, scale, rotation)
+    let kf = eval_keyframes(&clip.keyframes, rel_t);
+    if kf.x.abs() > 0.5 || kf.y.abs() > 0.5 || (kf.scale - 1.0).abs() > 0.005 || kf.rotation.abs() > 0.1 {
+        let src = rgba.to_vec();
+        let hw = w as f32 * 0.5;
+        let hh = h as f32 * 0.5;
+        let sc = (kf.scale as f32).clamp(0.1, 4.0);
+        let inv_sc = 1.0 / sc;
+        let tx = kf.x as f32 * rs;
+        let ty = kf.y as f32 * rs;
+        let rad = (kf.rotation as f32).to_radians();
+        let cos_a = rad.cos();
+        let sin_a = rad.sin();
+        let wf = w as f32;
+        let hf = h as f32;
+        for y in 0..h {
+            let dy = y as f32 - hh - ty;
+            let row = y * w * 4;
+            for x in 0..w {
+                let dx = x as f32 - hw - tx;
+                let sx = (dx * cos_a + dy * sin_a) * inv_sc + hw;
+                let sy = (-dx * sin_a + dy * cos_a) * inv_sc + hh;
+                let dst = row + x * 4;
+                if sx >= 0.0 && sy >= 0.0 && sx < wf && sy < hf {
+                    let so = (sy as usize * w + sx as usize) * 4;
+                    rgba[dst] = src[so];
+                    rgba[dst + 1] = src[so + 1];
+                    rgba[dst + 2] = src[so + 2];
+                    rgba[dst + 3] = 255;
+                } else {
+                    rgba[dst] = 0;
+                    rgba[dst + 1] = 0;
+                    rgba[dst + 2] = 0;
+                    rgba[dst + 3] = 255;
+                }
+            }
+        }
+    }
+
     if clip.blur > 0.35 {
-        let rad = (clip.blur * 0.65).round().clamp(1.0, 12.0) as usize;
+        let rad = (clip.blur as f32 * 0.65 * rs).round().clamp(1.0, 14.0) as usize;
         box_blur_rgba(rgba, w, h, rad);
     }
 
@@ -620,9 +687,17 @@ pub fn apply_video_fx_rgba(rgba: &mut [u8], w: usize, h: usize, clip: &VideoClip
         0.0
     };
 
-    // Subtle VHS chromatic shift when vintage_vhs filter is active
-    if filter_id == "vintage_vhs" && filter_amt > 0.05 && w > 8 {
-        let shift = ((3.0 * filter_amt).round() as usize).max(1);
+    // Chromatic RGB shift: user RGB Glitch slider + subtle VHS shift
+    let mut rgb_shift = if clip.rgb_glitch > 0.4 {
+        (clip.rgb_glitch as f32 * rs).round() as usize
+    } else {
+        0
+    };
+    if filter_id == "vintage_vhs" && filter_amt > 0.05 {
+        rgb_shift = rgb_shift.max(((3.0 * filter_amt * rs).round() as usize).max(1));
+    }
+    if rgb_shift > 0 && w > rgb_shift + 2 {
+        let shift = rgb_shift.min(w / 4);
         for y in 0..h {
             let row = y * w * 4;
             for x in (shift..w).rev() {
@@ -644,7 +719,6 @@ pub fn apply_video_fx_rgba(rgba: &mut [u8], w: usize, h: usize, clip: &VideoClip
     } else {
         0.0
     };
-    let kf = eval_keyframes(&clip.keyframes, rel_t);
     let op = (kf.opacity as f32 * fade_op).clamp(0.0, 1.0);
 
     let need_color = filter_amt > 0.005
@@ -925,10 +999,31 @@ fn compute_wav_peaks(wav_path: &Path, bars: usize) -> Vec<f32> {
     peaks
 }
 
+/// Compute source video timestamp honoring freeze, speed, and reverse.
+pub fn video_source_time(v: &VideoClip, rel_t: f64) -> f64 {
+    if v.freeze {
+        v.in_point
+    } else if v.reverse {
+        (v.in_point + (v.duration - rel_t).max(0.0) * v.speed).max(0.0)
+    } else {
+        (v.in_point + rel_t * v.speed).max(0.0)
+    }
+}
+
+fn media_has_audio(ffprobe: &str, path: &str) -> bool {
+    hidden_cmd(ffprobe)
+        .args(["-v", "error", "-select_streams", "a:0", "-show_entries", "stream=codec_type", "-of", "csv=p=0", path])
+        .output()
+        .map(|o| o.status.success() && !String::from_utf8_lossy(&o.stdout).trim().is_empty())
+        .unwrap_or(false)
+}
+
 /// Render a single full-composite preview PNG (video + FX + kinetic lyrics) natively in Rust!
 pub fn render_preview_frame_png(project: &Project, fonts: &mut FontEngine, time: f64, out_png: &Path) -> Result<(), String> {
     let w = project.settings.width as usize;
     let h = project.settings.height as usize;
+    let (_, ref_h) = preview_dims(project.settings.width, project.settings.height);
+    let res_scale = h as f32 / (ref_h.max(1) as f32);
     let mut rgba = vec![0u8; w * h * 4];
     for px in rgba.chunks_exact_mut(4) { px[3] = 255; }
 
@@ -943,15 +1038,15 @@ pub fn render_preview_frame_png(project: &Project, fonts: &mut FontEngine, time:
     for v in vids {
         if let Some(m) = project.media.iter().find(|m| m.id == v.media_id) {
             let rel_t = time - v.start;
-            let src_t = v.in_point + if v.freeze { 0.0 } else { rel_t * v.speed };
+            let src_t = video_source_time(v, rel_t);
             if let Some(mut frame) = decode_single_frame_rgba(&ff, &m.path, src_t, w, h) {
-                apply_video_fx_rgba(&mut frame, w, h, v, rel_t);
+                apply_video_fx_rgba_opts(&mut frame, w, h, v, rel_t, res_scale, true);
                 rgba = frame;
             }
         }
     }
 
-    fonts.render_lyrics_onto(&project.lyrics_track, time, w, h, &mut rgba, None);
+    fonts.render_lyrics_onto(&project.lyrics_track, time, w, h, res_scale, &mut rgba);
 
     let file = File::create(out_png).map_err(|e| e.to_string())?;
     let mut encoder = png::Encoder::new(file, w as u32, h as u32);
@@ -991,6 +1086,7 @@ pub fn spawn_export_job(
         (st.project.clone(), st.exports_dir.clone())
     };
 
+    let (_, ref_h) = preview_dims(proj.settings.width, proj.settings.height);
     let q_scale = (target_res.clamp(480, 2160) / 2) * 2;
     let aspect = proj.settings.width as f64 / (proj.settings.height.max(1) as f64);
     if aspect >= 1.0 {
@@ -1000,6 +1096,7 @@ pub fn spawn_export_job(
         proj.settings.width = q_scale;
         proj.settings.height = (((q_scale as f64 / aspect) / 2.0).round() as u32) * 2;
     }
+    let res_scale = proj.settings.height as f32 / (ref_h.max(1) as f32);
     proj.settings.fps = fps.clamp(15, 120);
     let br_mbps = bitrate_mbps.clamp(2.0, 150.0);
 
@@ -1022,7 +1119,7 @@ pub fn spawn_export_job(
     let out_ret = out_path.clone();
 
     thread::spawn(move || {
-        let res = run_native_export(&proj, &builtin_fonts_dir, &svn_fonts_dir, &out_path, br_mbps, &codec, &store, &repaint_ctx);
+        let res = run_native_export(&proj, &builtin_fonts_dir, &svn_fonts_dir, &out_path, br_mbps, &codec, res_scale, &store, &repaint_ctx);
         let mut st = store.lock().unwrap();
         match res {
             Ok(()) => {
@@ -1057,13 +1154,14 @@ pub fn spawn_export_job(
 }
 
 #[allow(clippy::too_many_arguments)]
-fn run_native_export(
+pub fn run_native_export(
     proj: &Project,
     builtin_fonts_dir: &Path,
     svn_fonts_dir: &Path,
     out_path: &Path,
     bitrate_mbps: f32,
     codec: &str,
+    res_scale: f32,
     store: &Arc<Mutex<ProjectStore>>,
     repaint_ctx: &Arc<Mutex<Option<egui::Context>>>,
 ) -> Result<(), String> {
@@ -1116,7 +1214,7 @@ fn run_native_export(
         "-pix_fmt".into(), "yuv420p".into(),
         "-c:a".into(), "aac".into(), "-b:a".into(), "192k".into(),
         "-movflags".into(), "+faststart".into(),
-        "-shortest".into(),
+        "-t".into(), format!("{:.3}", total_dur),
     ];
     if codec == "hevc" {
         enc_args.extend(["-tag:v".into(), "hvc1".into()]);
@@ -1141,7 +1239,16 @@ fn run_native_export(
             break;
         }
         let t = f as f64 / fps as f64;
-        fonts.render_lyrics_onto(&proj.lyrics_track, t, w, h, &mut frame_buf, None);
+        // Apply identical Rust video FX (all 16 filters, grading, blur, RGB glitch, vignette, transitions, keyframes)
+        if let Some(top_v) = proj
+            .video_track
+            .iter()
+            .filter(|c| t >= c.start && t < c.start + c.duration)
+            .max_by_key(|c| c.layer)
+        {
+            apply_video_fx_rgba_opts(&mut frame_buf, w, h, top_v, t - top_v.start, res_scale, false);
+        }
+        fonts.render_lyrics_onto(&proj.lyrics_track, t, w, h, res_scale, &mut frame_buf);
         if enc_in.write_all(&frame_buf).is_err() {
             break;
         }
@@ -1205,21 +1312,8 @@ fn build_base_mp4(ff: &str, proj: &Project, w: usize, h: usize, fps: u32, total_
         ));
         if c.flip_h { chain.push_str(",hflip"); }
         if c.flip_v { chain.push_str(",vflip"); }
-        chain.push_str(&format!(
-            ",eq=brightness={:.3}:contrast={:.3}:saturation={:.3}",
-            c.brightness, c.contrast, c.saturation
-        ));
-        if c.blur > 0.2 {
-            let br = (c.blur.round() as i32).clamp(1, 20);
-            chain.push_str(&format!(",boxblur={}:1", br));
-        }
-        if c.rgb_glitch > 0.5 {
-            let rg = (c.rgb_glitch.round() as i32).clamp(1, 24);
-            chain.push_str(&format!(",rgbashift=rh={}:bh=-{}", rg, rg));
-        }
-        if c.vignette > 0.05 {
-            chain.push_str(&format!(",vignette=PI/{:.2}", 3.5 / c.vignette.max(0.2)));
-        }
+        // Color grading, 16 studio filters, blur, RGB glitch, vignette, transitions & keyframes are applied identically
+        // by apply_video_fx_rgba_opts in Step 2 so Preview and Export match 100% pixel-for-pixel.
         chain.push_str(&format!(",setpts=PTS+{:.3}/TB[v{}]", c.start, vi));
         filters.push(chain);
 
@@ -1239,8 +1333,37 @@ fn build_base_mp4(ff: &str, proj: &Project, w: usize, h: usize, fps: u32, total_
         cur_v = next_v;
     }
 
-    // Audio tracks with Audio FX
+    // Audio tracks with Audio FX (+ unmuted video clip audio)
+    let ffprobe = ffprobe_bin();
     let mut a_labels: Vec<String> = Vec::new();
+    for (vi, c) in vids.iter().enumerate() {
+        if c.muted || c.volume <= 0.01 || c.freeze {
+            continue;
+        }
+        let Some(m) = proj.media.iter().find(|m| m.id == c.media_id) else { continue; };
+        if !media_has_audio(&ffprobe, &m.path) {
+            continue;
+        }
+        args.extend(["-i".into(), m.path.clone()]);
+        let src = format!("[{}:a]", in_idx);
+        in_idx += 1;
+        let speed = c.speed.clamp(0.5, 2.0);
+        let src_dur = (c.duration * c.speed.max(0.25)).max(0.1);
+        let delay_ms = (c.start * 1000.0).round() as u64;
+        let mut chain = format!(
+            "{}atrim=start={:.3}:duration={:.3},asetpts=PTS-STARTPTS,volume={:.3}",
+            src, c.in_point, src_dur, c.volume
+        );
+        if (speed - 1.0).abs() > 0.01 {
+            chain.push_str(&format!(",atempo={:.3}", speed));
+        }
+        if c.reverse {
+            chain.push_str(",areverse");
+        }
+        chain.push_str(&format!(",adelay={}|{}[va{}]", delay_ms, delay_ms, vi));
+        filters.push(chain);
+        a_labels.push(format!("[va{}]", vi));
+    }
     for (ai, a) in proj.audio_track.iter().enumerate() {
         let Some(m) = proj.media.iter().find(|m| m.id == a.media_id) else { continue; };
         args.extend(["-i".into(), m.path.clone()]);
@@ -1503,5 +1626,46 @@ mod tests {
                 assert_ne!(buf, orig, "filter '{}' must visibly alter pixels", f.id);
             }
         }
+    }
+
+    #[test]
+    fn rgb_glitch_video_keyframes_and_reverse_time_work() {
+        let mut c = VideoClip {
+            id: "v_fx".into(), media_id: "m1".into(), label: "fx".into(),
+            start: 0.0, duration: 4.0, in_point: 1.0, speed: 1.0, volume: 1.0, muted: false,
+            brightness: 0.0, contrast: 1.0, saturation: 1.0, vignette: 0.0, blur: 0.0,
+            rgb_glitch: 6.0, flip_h: false, flip_v: false, reverse: true, freeze: false,
+            blend_mode: "normal".into(), transition_in: "none".into(),
+            filter: "none".into(), filter_intensity: 0.85, layer: 0, keyframes: vec![],
+        };
+        assert!((video_source_time(&c, 1.0) - 4.0).abs() < 1e-6);
+        c.reverse = false;
+        assert!((video_source_time(&c, 1.0) - 2.0).abs() < 1e-6);
+        c.freeze = true;
+        assert!((video_source_time(&c, 1.0) - 1.0).abs() < 1e-6);
+
+        let (w, h) = (32usize, 24usize);
+        let mut orig = vec![0u8; w * h * 4];
+        for y in 0..h {
+            for x in 0..w {
+                let o = (y * w + x) * 4;
+                orig[o] = if x < 16 { 240 } else { 10 };
+                orig[o + 1] = 100;
+                orig[o + 2] = if x < 16 { 20 } else { 230 };
+                orig[o + 3] = 255;
+            }
+        }
+        let mut glitched = orig.clone();
+        apply_video_fx_rgba(&mut glitched, w, h, &c, 0.5);
+        assert_ne!(glitched, orig, "rgb_glitch slider must shift R/B channels");
+
+        c.rgb_glitch = 0.0;
+        c.keyframes.push(crate::model::Keyframe {
+            time: 0.0, x: Some(6.0), y: Some(0.0), scale: Some(1.2), rotation: Some(12.0),
+            opacity: Some(1.0), glow: None, easing: None,
+        });
+        let mut transformed = orig.clone();
+        apply_video_fx_rgba(&mut transformed, w, h, &c, 0.5);
+        assert_ne!(transformed, orig, "video keyframe transform must alter pixels");
     }
 }

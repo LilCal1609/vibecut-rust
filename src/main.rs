@@ -13,8 +13,14 @@ use std::sync::{Arc, Mutex};
 
 fn resolve_paths() -> (PathBuf, PathBuf, PathBuf, PathBuf, PathBuf, PathBuf) {
     let user = std::env::var("USERPROFILE").unwrap_or_else(|_| r"C:\Users\ACER".into());
+    let exe_dir = std::env::current_exe()
+        .ok()
+        .and_then(|p| p.parent().map(|d| d.to_path_buf()))
+        .unwrap_or_else(|| PathBuf::from("."));
     let studio_root = PathBuf::from(&user).join(".gemini").join("antigravity").join("scratch").join("vibecut-studio");
 
+    let exe_fonts = exe_dir.join("fonts");
+    let studio_fonts = studio_root.join("fonts");
     let projects_dir = find_existing_path(&[
         studio_root.join("projects").to_str().unwrap_or("projects"),
         "projects",
@@ -24,7 +30,8 @@ fn resolve_paths() -> (PathBuf, PathBuf, PathBuf, PathBuf, PathBuf, PathBuf) {
         "exports",
     ]);
     let builtin_fonts_dir = find_existing_path(&[
-        studio_root.join("fonts").to_str().unwrap_or("fonts"),
+        exe_fonts.to_str().unwrap_or("fonts"),
+        studio_fonts.to_str().unwrap_or("fonts"),
         "fonts",
     ]);
     let svn_fonts_dir = PathBuf::from(&user)

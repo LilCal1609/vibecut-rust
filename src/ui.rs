@@ -1,13 +1,13 @@
 use crate::fonts::{FontEngine, TEXT_EFFECTS};
 use crate::media::{
-    adb_list_phone_videos, adb_pull_phone_video, apply_video_fx_rgba, probe_media, spawn_export_job,
-    spawn_self_update, video_filter_label, AudioEngine, PhoneVideo, ThumbnailCache, VideoDecoder,
-    VIDEO_FILTERS,
+    adb_list_phone_videos, adb_pull_phone_video, apply_video_fx_rgba, hidden_cmd, probe_media,
+    spawn_export_job, spawn_self_update, video_filter_label, video_source_time, AudioEngine,
+    PhoneVideo, ThumbnailCache, VideoDecoder, VIDEO_FILTERS,
 };
 use crate::model::{
     aspect_dims, clamp_f64, default_token, eval_keyframes, make_simple_cue, parse_hex_color,
-    parse_srt_or_lrc, to_hex_color, uid, AudioClip, Keyframe, Project, ProjectSettings, ProjectStore,
-    Selection, TrackKind, VideoClip,
+    parse_srt_or_lrc, preview_dims, to_hex_color, uid, AudioClip, Keyframe, Project, ProjectSettings,
+    ProjectStore, Selection, TrackKind, VideoClip,
 };
 use egui::{
     Align2, Color32, ColorImage, FontId, Pos2, Rect, Response, RichText, Rounding, Sense, Stroke,
@@ -137,6 +137,20 @@ enum DragMode {
         cur_y: f64,
         moved: bool,
     },
+    Scrub,
+}
+
+#[derive(Clone, PartialEq, Eq, Default)]
+struct RenderKey {
+    rev: u64,
+    vid_gen: u64,
+    t_ms: i64,
+    w: usize,
+    h: usize,
+    hidden_lyrics: bool,
+    hidden_video: bool,
+    fullscreen: bool,
+    selected_id: Option<String>,
 }
 
 struct EnglishPreset {
@@ -185,10 +199,12 @@ pub struct VibeCutApp {
     playhead: f64,
     playing: bool,
     last_frame_inst: Instant,
+    last_insp_undo_inst: Instant,
     preview_tex: Option<TextureHandle>,
     preview_buf: Vec<u8>,
-    last_render_key: (u64, u64, i64, usize, usize),
-    last_selected_box: Option<(f32, f32, f32, f32)>,
+    preview_dims_wh: (usize, usize),
+    last_render_key: RenderKey,
+    visible_lyric_boxes: Vec<(String, (f32, f32, f32, f32))>,
 
     left_tab: LeftTab,
     text_sub_tab: TextSubTab,
@@ -274,10 +290,12 @@ impl VibeCutApp {
             playhead: 0.0,
             playing: false,
             last_frame_inst: Instant::now(),
+            last_insp_undo_inst: Instant::now() - std::time::Duration::from_secs(5),
             preview_tex: None,
             preview_buf: Vec::new(),
-            last_render_key: (0, 0, -1, 0, 0),
-            last_selected_box: None,
+            preview_dims_wh: (960, 720),
+            last_render_key: RenderKey::default(),
+            visible_lyric_boxes: Vec::new(),
             left_tab: LeftTab::Text,
             text_sub_tab: TextSubTab::Vietnamese,
             insp_tab: InspTab::Main,
@@ -624,6 +642,59 @@ impl VibeCutApp {
         }
     }
 
+    fn validate_selection(&mut self) {
+        if let Some(ref sel) = self.selected {
+            let st = self.store.lock().unwrap();
+            let exists = match sel.track {
+                TrackKind::Lyrics => st.project.lyrics_track.iter().any(|c| c.id == sel.id),
+                TrackKind::Video => st.project.video_track.iter().any(|c| c.id == sel.id),
+                TrackKind::Audio => st.project.audio_track.iter().any(|c| c.id == sel.id),
+            };
+            if !exists {
+                self.selected = None;
+                self.active_word_idx = None;
+            }
+        }
+    }
+
+    fn handle_dropped_files(&mut self, ctx: &egui::Context) {
+        let dropped: Vec<PathBuf> = ctx.input(|i| {
+            i.raw.dropped_files.iter().filter_map(|f| f.path.clone()).collect()
+        });
+        if dropped.is_empty() {
+            return;
+        }
+        let mut added_media = 0usize;
+        let mut added_subs = 0usize;
+        let mut st = self.store.lock().unwrap();
+        st.snapshot_undo();
+        for p in dropped {
+            let ext = p.extension().and_then(|s| s.to_str()).unwrap_or("").to_lowercase();
+            if matches!(ext.as_str(), "srt" | "lrc" | "txt") {
+                if let Ok(content) = fs::read_to_string(&p) {
+                    let cues = parse_srt_or_lrc(&content);
+                    added_subs += cues.len();
+                    st.project.lyrics_track.extend(cues);
+                }
+            } else if matches!(ext.as_str(), "mp4" | "mov" | "mkv" | "webm" | "avi" | "mp3" | "wav" | "m4a" | "aac" | "ogg" | "flac") {
+                st.project.media.push(probe_media(p.to_string_lossy().as_ref()));
+                added_media += 1;
+            }
+        }
+        if added_media > 0 || added_subs > 0 {
+            st.persist();
+            let msg = match (added_media, added_subs) {
+                (m, 0) => format!("Đã nhập {} tệp phương tiện", m),
+                (0, s) => format!("Đã nhập {} câu phụ đề", s),
+                (m, s) => format!("Đã nhập {} tệp & {} câu phụ đề", m, s),
+            };
+            st.set_toast(msg, false);
+            if added_media > 0 {
+                self.left_tab = LeftTab::Media;
+            }
+        }
+    }
+
     fn update_preview_and_thumbs(&mut self, ctx: &egui::Context) {
         let (proj, rev) = {
             let st = self.store.lock().unwrap();
@@ -653,8 +724,8 @@ impl VibeCutApp {
             }
         }
 
-        let w = proj.settings.width.min(960) as usize;
-        let h = proj.settings.height.min(720) as usize;
+        let (w, h) = preview_dims(proj.settings.width, proj.settings.height);
+        self.preview_dims_wh = (w, h);
 
         let mut active_vids: Vec<&VideoClip> = proj
             .video_track
@@ -667,8 +738,17 @@ impl VibeCutApp {
             if let Some(top_v) = active_vids.last() {
                 if let Some(m) = proj.media.iter().find(|x| x.id == top_v.media_id) {
                     let rel_t = self.playhead - top_v.start;
-                    let src_t = top_v.in_point + if top_v.freeze { 0.0 } else { rel_t * top_v.speed };
-                    self.decoder.request(&m.id, &m.path, src_t, w, h, self.playing, top_v.speed, top_v.freeze);
+                    let src_t = video_source_time(top_v, rel_t);
+                    self.decoder.request(
+                        &m.id,
+                        &m.path,
+                        src_t,
+                        w,
+                        h,
+                        self.playing && !top_v.reverse,
+                        top_v.speed,
+                        top_v.freeze,
+                    );
                 }
             }
         }
@@ -676,7 +756,18 @@ impl VibeCutApp {
         let decoded = self.decoder.current_frame();
         let vid_gen = decoded.as_ref().map(|d| d.generation).unwrap_or(0);
         let t_ms = (self.playhead * 60.0).round() as i64;
-        let key = (rev, vid_gen, t_ms, w, h);
+        let sel_id = self.selected.as_ref().map(|s| s.id.clone());
+        let key = RenderKey {
+            rev,
+            vid_gen,
+            t_ms,
+            w,
+            h,
+            hidden_lyrics: self.hidden_lyrics,
+            hidden_video: self.hidden_video,
+            fullscreen: self.player_fullscreen,
+            selected_id: sel_id,
+        };
 
         if key == self.last_render_key && self.preview_tex.is_some() {
             return;
@@ -702,25 +793,17 @@ impl VibeCutApp {
             clear_black(&mut self.preview_buf);
         }
 
-        let sel_lyric_id = if self.player_fullscreen {
-            None
-        } else {
-            match &self.selected {
-                Some(Selection { track: TrackKind::Lyrics, id }) => Some(id.as_str()),
-                _ => None,
-            }
-        };
         if !self.hidden_lyrics {
-            self.last_selected_box = self.fonts.render_lyrics_onto(
+            self.visible_lyric_boxes = self.fonts.render_lyrics_onto(
                 &proj.lyrics_track,
                 self.playhead,
                 w,
                 h,
+                1.0,
                 &mut self.preview_buf,
-                sel_lyric_id,
             );
         } else {
-            self.last_selected_box = None;
+            self.visible_lyric_boxes.clear();
         }
 
         let img = ColorImage::from_rgba_unmultiplied([w, h], &self.preview_buf);
@@ -779,7 +862,7 @@ impl VibeCutApp {
                                 .font(FontId::proportional(12.5))
                                 .text_color(TEXT_SEC)
                                 .desired_width(200.0);
-                            if ui.add(te).changed() {
+                            if attach_tooltip(ui.add(te), "Nhấn để đổi tên dự án").changed() {
                                 let mut st = self.store.lock().unwrap();
                                 st.project.name = proj_name;
                                 st.persist();
@@ -795,7 +878,24 @@ impl VibeCutApp {
                                 let es = self.store.lock().unwrap().export_state.clone();
                                 if es.running {
                                     let pct = if es.total > 0 { es.progress as f32 / es.total as f32 } else { 0.0 };
-                                    ui.add(egui::ProgressBar::new(pct).desired_width(92.0).text(format!("{}%", (pct * 100.0) as u32)));
+                                    let pb = ui.add(egui::ProgressBar::new(pct).desired_width(104.0).text(format!("{}%", (pct * 100.0) as u32)));
+                                    attach_tooltip(pb, &es.status);
+                                } else if let Some(ref out_file) = es.last_output {
+                                    let b = egui::Button::new(RichText::new("Mở MP4").size(11.0).color(ACCENT))
+                                        .fill(ACCENT_DIM)
+                                        .stroke(Stroke::new(1.0_f32, ACCENT))
+                                        .rounding(Rounding::same(6.0));
+                                    if attach_tooltip(ui.add(b), &format!("Mở thư mục chứa file vừa xuất: {}", out_file)).clicked() {
+                                        let _ = hidden_cmd("explorer.exe").arg(format!("/select,{}", out_file)).spawn();
+                                    }
+                                } else if let Some(ref err_msg) = es.error {
+                                    let b = egui::Button::new(RichText::new("Lỗi xuất").size(11.0).color(Color32::from_rgb(255, 110, 110)))
+                                        .fill(Color32::from_rgb(56, 22, 26))
+                                        .stroke(Stroke::new(1.0_f32, Color32::from_rgb(180, 62, 72)))
+                                        .rounding(Rounding::same(6.0));
+                                    if attach_tooltip(ui.add(b), err_msg).clicked() {
+                                        self.store.lock().unwrap().export_state.error = None;
+                                    }
                                 }
 
                                 ui.add_space(6.0);
@@ -866,6 +966,21 @@ impl VibeCutApp {
                                 ui.add_space(10.0);
 
                                 let media = self.store.lock().unwrap().project.media.clone();
+                                if media.is_empty() {
+                                    ui.add_space(24.0);
+                                    egui::Frame::none()
+                                        .fill(Color32::from_rgb(13, 13, 18))
+                                        .rounding(Rounding::same(9.0))
+                                        .inner_margin(egui::Margin::same(16.0))
+                                        .stroke(Stroke::new(1.0_f32, BORDER_SUBTLE))
+                                        .show(ui, |ui| {
+                                            ui.vertical_centered(|ui| {
+                                                ui.label(RichText::new("Chưa có video hoặc nhạc").size(12.0).color(TEXT_PRI));
+                                                ui.add_space(4.0);
+                                                ui.label(RichText::new("Bấm \"+ Nhập\" hoặc kéo thả trực tiếp file MP4, MP3, WAV, SRT từ máy tính vào đây.").size(10.5).color(TEXT_MUT));
+                                            });
+                                        });
+                                }
                                 let card_w = ((ui.available_width() - 10.0) * 0.5).max(98.0);
                                 let thumb_h = (card_w * 9.0 / 16.0).round();
 
@@ -914,11 +1029,15 @@ impl VibeCutApp {
                                                         });
                                                     } else {
                                                         let def_s = st.project.video_track.iter().fold(0.0_f64, |acc, c| acc.max(c.start + c.duration));
+                                                        let has_audio_track = !st.project.audio_track.is_empty();
                                                         st.project.video_track.push(VideoClip {
                                                             id: uid("v"), media_id: m.id.clone(), label: m.name.clone(),
                                                             start: def_s, duration: m.duration.min(10.0).max(1.0), in_point: 0.0,
-                                                            speed: 1.0, volume: 0.0, muted: true, brightness: -0.05, contrast: 1.08,
-                                                            saturation: 0.95, vignette: 0.8, blur: 0.0, rgb_glitch: 0.0,
+                                                            speed: 1.0,
+                                                            volume: if has_audio_track { 0.0 } else { 1.0 },
+                                                            muted: has_audio_track,
+                                                            brightness: 0.0, contrast: 1.0,
+                                                            saturation: 1.0, vignette: 0.0, blur: 0.0, rgb_glitch: 0.0,
                                                             flip_h: false, flip_v: false, reverse: false, freeze: false,
                                                             blend_mode: "normal".into(), transition_in: "none".into(),
                                                             filter: "none".into(), filter_intensity: 0.85, layer: 0, keyframes: vec![],
@@ -966,11 +1085,25 @@ impl VibeCutApp {
 
                                 match self.text_sub_tab {
                                     TextSubTab::Vietnamese => {
-                                        ui.add(
-                                            egui::TextEdit::singleline(&mut self.vn_query)
-                                                .hint_text(format!("Tìm trong {} font Việt & CapCut...", self.fonts.vietnamese.len()))
-                                                .desired_width(f32::INFINITY),
-                                        );
+                                        ui.horizontal(|ui| {
+                                            ui.add(
+                                                egui::TextEdit::singleline(&mut self.vn_query)
+                                                    .hint_text(format!("Tìm {} font Việt & CapCut...", self.fonts.vietnamese.len()))
+                                                    .desired_width((ui.available_width() - 62.0).max(100.0)),
+                                            );
+                                            if attach_tooltip(primary_cta_btn(ui, "+ Chữ", 54.0, 22.0), "Thêm dòng chữ mới tại đầu phát").clicked() {
+                                                let mut cue = make_simple_cue(self.playhead, 2.2, "Văn bản mới");
+                                                cue.base_font = "cc_sans_med".into();
+                                                for tk in &mut cue.tokens { tk.font = Some("cc_sans_med".into()); }
+                                                let cid = cue.id.clone();
+                                                let mut st = self.store.lock().unwrap();
+                                                st.snapshot_undo();
+                                                st.project.lyrics_track.push(cue);
+                                                st.persist();
+                                                drop(st);
+                                                self.select_item(TrackKind::Lyrics, cid);
+                                            }
+                                        });
                                         ui.add_space(8.0);
                                         let kw = self.vn_query.trim().to_lowercase();
                                         let vn_list: Vec<(String, String)> = self
@@ -1026,7 +1159,7 @@ impl VibeCutApp {
                                                         false,
                                                         resp.hovered(),
                                                     );
-                                                    if resp.clicked() {
+                                                    if attach_tooltip(resp, &format!("{} ({})", pr.title, pr.subtitle)).clicked() {
                                                         self.apply_english_preset(pr);
                                                     }
                                                     if i % 2 == 1 { ui.end_row(); }
@@ -1128,6 +1261,22 @@ impl VibeCutApp {
                                 };
 
                                 if let Some((ref vid_id, ref cur_fid, mut cur_int)) = target_vid_info {
+                                    ui.horizontal(|ui| {
+                                        ui.label(RichText::new(format!("Đang lọc: {}", video_filter_label(cur_fid))).size(10.5).color(if cur_fid == "none" { TEXT_MUT } else { ACCENT }));
+                                        if cur_fid != "none" {
+                                            ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                                                if attach_tooltip(ui.small_button("Gốc"), "Bỏ bộ lọc màu hiện tại").clicked() {
+                                                    let mut st = self.store.lock().unwrap();
+                                                    st.snapshot_undo();
+                                                    if let Some(v) = st.project.video_track.iter_mut().find(|x| x.id == *vid_id) {
+                                                        v.filter = "none".into();
+                                                    }
+                                                    st.persist();
+                                                }
+                                            });
+                                        }
+                                    });
+                                    ui.add_space(4.0);
                                     let mut pct = cur_int * 100.0;
                                     if pro_slider(ui, "Cường độ lọc", &mut pct, 0.0..=100.0, 0, "%") {
                                         cur_int = pct / 100.0;
@@ -1138,7 +1287,6 @@ impl VibeCutApp {
                                         st.persist();
                                     }
                                     ui.add_space(6.0);
-                                    let _ = cur_fid;
                                 }
 
                                 let cur_active_filter = target_vid_info.as_ref().map(|x| x.1.as_str()).unwrap_or("none");
@@ -1221,22 +1369,59 @@ impl VibeCutApp {
                     .show(ui, |ui| {
                         ui.set_min_height(ui.available_height());
                         let Some(sel) = self.selected.clone() else {
-                            ui.label(RichText::new("Chi tiết").size(12.5).strong().color(TEXT_PRI));
+                            ui.label(RichText::new("Chi tiết dự án").size(12.5).strong().color(TEXT_PRI));
                             hairline_sep(ui);
-                            let (aspect, w, h, fps, dur) = {
-                                let st = self.store.lock().unwrap();
-                                (
-                                    st.project.settings.aspect.clone(),
-                                    st.project.settings.width,
-                                    st.project.settings.height,
-                                    st.project.settings.fps,
-                                    st.total_duration(),
-                                )
-                            };
-                            detail_row(ui, "Khung hình", &format!("{} ({}×{})", aspect, w, h));
-                            detail_row(ui, "Tốc độ", &format!("{} fps", fps));
-                            detail_row(ui, "Thời lượng", &format!("{:.1} giây", dur));
-                            detail_row(ui, "Font Việt / EN", &format!("{} VN · {} EN · {} SVN", self.fonts.vietnamese.len(), self.fonts.english.len(), self.fonts.svn.len()));
+                            egui::ScrollArea::vertical().show(ui, |ui| {
+                                let (aspect, w, h, fps, dur) = {
+                                    let st = self.store.lock().unwrap();
+                                    (
+                                        st.project.settings.aspect.clone(),
+                                        st.project.settings.width,
+                                        st.project.settings.height,
+                                        st.project.settings.fps,
+                                        st.total_duration(),
+                                    )
+                                };
+                                detail_row(ui, "Khung hình", &format!("{} ({}×{})", aspect, w, h));
+                                detail_row(ui, "Tốc độ", &format!("{} fps", fps));
+                                detail_row(ui, "Thời lượng", &format!("{:.1} giây", dur));
+                                detail_row(ui, "Kho font", &format!("{} VN · {} EN · {} SVN", self.fonts.vietnamese.len(), self.fonts.english.len(), self.fonts.svn.len()));
+                                ui.add_space(2.0);
+                                ui.label(RichText::new("Tỷ lệ khung hình nhanh").size(11.0).color(TEXT_SEC));
+                                ui.add_space(3.0);
+                                ui.horizontal(|ui| {
+                                    for a in ["4:3", "9:16", "16:9", "1:1"] {
+                                        if style_toggle(ui, a, aspect == a) {
+                                            let (nw, nh) = aspect_dims(a);
+                                            let mut st = self.store.lock().unwrap();
+                                            st.snapshot_undo();
+                                            st.project.settings.aspect = a.into();
+                                            st.project.settings.width = nw;
+                                            st.project.settings.height = nh;
+                                            st.persist();
+                                        }
+                                    }
+                                });
+                                hairline_sep(ui);
+                                ui.label(RichText::new("Phím tắt nhanh").size(11.0).color(TEXT_SEC));
+                                ui.add_space(2.0);
+                                for (k, desc) in [
+                                    ("Space", "Phát / Tạm dừng"),
+                                    ("S / Ctrl+B", "Tách đoạn tại đầu phát"),
+                                    ("K", "Đặt Keyframe"),
+                                    ("Ctrl+D", "Nhân đôi đoạn"),
+                                    ("Ctrl+Z / Y", "Hoàn tác / Làm lại"),
+                                    ("F / F11", "Toàn màn hình video / app"),
+                                    ("Delete", "Xóa đoạn đang chọn"),
+                                ] {
+                                    ui.horizontal(|ui| {
+                                        ui.label(RichText::new(k).size(10.5).color(ACCENT).monospace());
+                                        ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                                            ui.label(RichText::new(desc).size(10.5).color(TEXT_MUT));
+                                        });
+                                    });
+                                }
+                            });
                             return;
                         };
 
@@ -1264,6 +1449,12 @@ impl VibeCutApp {
                         hairline_sep(ui);
 
                         let mut changed = false;
+                        // Capture a debounced undo snapshot before Inspector mutations so Ctrl+Z always works cleanly
+                        let pre_snap = if self.last_insp_undo_inst.elapsed().as_secs_f32() > 0.85 {
+                            serde_json::to_string(&self.store.lock().unwrap().project).ok()
+                        } else {
+                            None
+                        };
 
                         egui::ScrollArea::vertical().show(ui, |ui| {
                             let mut st = self.store.lock().unwrap();
@@ -1561,11 +1752,28 @@ impl VibeCutApp {
                                         }
                                         hairline_sep(ui);
                                         changed |= pro_slider(ui, "Tốc độ", &mut clip.speed, 0.25..=4.0, 2, "x");
+                                        ui.horizontal(|ui| {
+                                            let sound_lbl = if clip.muted { "Đã tắt tiếng" } else { "Âm thanh gốc" };
+                                            if style_toggle_tip(ui, sound_lbl, !clip.muted, "Bật / Tắt tiếng gốc của video clip") {
+                                                clip.muted = !clip.muted;
+                                                if !clip.muted && clip.volume < 0.05 {
+                                                    clip.volume = 1.0;
+                                                }
+                                                changed = true;
+                                            }
+                                        });
+                                        if !clip.muted {
+                                            let mut vol_pct = clip.volume * 100.0;
+                                            if pro_slider(ui, "Âm lượng", &mut vol_pct, 0.0..=200.0, 0, "%") {
+                                                clip.volume = vol_pct / 100.0;
+                                                changed = true;
+                                            }
+                                        }
                                         ui.add_space(6.0);
                                         ui.horizontal(|ui| {
-                                            if style_toggle(ui, "Lật ngang", clip.flip_h) { clip.flip_h = !clip.flip_h; changed = true; }
-                                            if style_toggle(ui, "Lật dọc", clip.flip_v) { clip.flip_v = !clip.flip_v; changed = true; }
-                                            if style_toggle(ui, "Tua ngược", clip.reverse) { clip.reverse = !clip.reverse; changed = true; }
+                                            if style_toggle_tip(ui, "Lật ngang", clip.flip_h, "Lật gương trái - phải") { clip.flip_h = !clip.flip_h; changed = true; }
+                                            if style_toggle_tip(ui, "Lật dọc", clip.flip_v, "Lật ngược trên - dưới") { clip.flip_v = !clip.flip_v; changed = true; }
+                                            if style_toggle_tip(ui, "Tua ngược", clip.reverse, "Phát ngược video từ cuối về đầu") { clip.reverse = !clip.reverse; changed = true; }
                                         });
                                         ui.add_space(6.0);
                                         egui::CollapsingHeader::new(RichText::new("Hòa trộn & Chuyển cảnh").size(11.5).color(TEXT_SEC))
@@ -1619,6 +1827,18 @@ impl VibeCutApp {
                                         changed |= pro_slider(ui, "Viền tối", &mut clip.vignette, 0.0..=1.2, 2, "");
                                         changed |= pro_slider(ui, "Làm mờ", &mut clip.blur, 0.0..=16.0, 1, "px");
                                         changed |= pro_slider(ui, "Lệch RGB", &mut clip.rgb_glitch, 0.0..=18.0, 0, "px");
+                                        ui.add_space(6.0);
+                                        if attach_tooltip(ui.small_button("Đặt lại màu sắc"), "Đưa toàn bộ màu, bộ lọc & hiệu ứng về mặc định").clicked() {
+                                            clip.filter = "none".into();
+                                            clip.filter_intensity = 0.85;
+                                            clip.brightness = 0.0;
+                                            clip.contrast = 1.0;
+                                            clip.saturation = 1.0;
+                                            clip.vignette = 0.0;
+                                            clip.blur = 0.0;
+                                            clip.rgb_glitch = 0.0;
+                                            changed = true;
+                                        }
                                     }
                                 }
                                 TrackKind::Audio => {
@@ -1642,7 +1862,15 @@ impl VibeCutApp {
                                 }
                             }
 
-                            if changed { st.persist(); }
+                            if changed {
+                                if let Some(snap) = pre_snap {
+                                    st.undo_stack.push_back(snap);
+                                    if st.undo_stack.len() > 60 { st.undo_stack.pop_front(); }
+                                    st.redo_stack.clear();
+                                    self.last_insp_undo_inst = Instant::now();
+                                }
+                                st.persist();
+                            }
                         });
                     });
             });
@@ -1691,9 +1919,15 @@ impl VibeCutApp {
 
                             ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                                 ui.spacing_mut().item_spacing.x = 4.0;
+                                if attach_tooltip(ui.small_button("+"), "Phóng to dòng thời gian (Ctrl + Cuộn lên)").clicked() {
+                                    self.px_per_sec = (self.px_per_sec * 1.2).clamp(28.0, 180.0);
+                                }
                                 let mut z = self.px_per_sec as f64;
-                                if attach_tooltip(slim_track_slider(ui, &mut z, 28.0..=180.0, 96.0), "Thu phóng dòng thời gian").changed() {
+                                if attach_tooltip(slim_track_slider(ui, &mut z, 28.0..=180.0, 88.0), "Thu phóng dòng thời gian (Ctrl + Cuộn chuột)").changed() {
                                     self.px_per_sec = z as f32;
+                                }
+                                if attach_tooltip(ui.small_button("−"), "Thu nhỏ dòng thời gian (Ctrl + Cuộn xuống)").clicked() {
+                                    self.px_per_sec = (self.px_per_sec / 1.2).clamp(28.0, 180.0);
                                 }
                                 ui.add_space(4.0);
                                 v_divider(ui);
@@ -1792,7 +2026,8 @@ impl VibeCutApp {
                                 let th = if major { 7.0 } else { 3.5 };
                                 painter.line_segment([Pos2::new(x, ruler_rect.max.y - th), Pos2::new(x, ruler_rect.max.y)], Stroke::new(1.0_f32, Color32::from_rgb(58, 58, 70)));
                                 if major {
-                                    painter.text(Pos2::new(x + 4.0, ruler_rect.min.y + 2.0), Align2::LEFT_TOP, format!("{:02}:{:02}", s / 60, s % 60), FontId::proportional(9.5), TEXT_MUT);
+                                    let lbl_x = if s == 0 { x + 8.0 } else { x + 4.0 };
+                                    painter.text(Pos2::new(lbl_x, ruler_rect.min.y + 2.5), Align2::LEFT_TOP, format!("{:02}:{:02}", s / 60, s % 60), FontId::proportional(9.5), TEXT_MUT);
                                 }
                             }
 
@@ -1967,11 +2202,56 @@ impl VibeCutApp {
                             ];
                             painter.add(egui::Shape::convex_polygon(shield, Color32::WHITE, Stroke::NONE));
 
+                            // Ctrl + Mouse Wheel smooth zoom on Timeline
+                            if resp.hovered() {
+                                let (ctrl, scroll_y) = ctx.input(|i| (i.modifiers.ctrl, i.smooth_scroll_delta.y));
+                                if ctrl && scroll_y.abs() > 0.1 {
+                                    let factor = if scroll_y > 0.0 { 1.12 } else { 1.0 / 1.12 };
+                                    self.px_per_sec = (self.px_per_sec * factor).clamp(28.0, 180.0);
+                                }
+                            }
+
+                            // Hover cursor affordance on clip edges (trim <->) and clip bodies (grab)
+                            if self.drag.is_some() {
+                                match &self.drag {
+                                    Some(DragMode::TrimLeft { .. } | DragMode::TrimRight { .. }) => ctx.set_cursor_icon(egui::CursorIcon::ResizeHorizontal),
+                                    Some(DragMode::Scrub) => ctx.set_cursor_icon(egui::CursorIcon::ResizeHorizontal),
+                                    _ => ctx.set_cursor_icon(egui::CursorIcon::Grabbing),
+                                }
+                            } else if let Some(hpos) = ctx.input(|i| i.pointer.hover_pos()) {
+                                if ruler_rect.contains(hpos) {
+                                    ctx.set_cursor_icon(egui::CursorIcon::PointingHand);
+                                } else if rect.contains(hpos) {
+                                    for hc in hits.iter().rev() {
+                                        if hc.rect.contains(hpos) {
+                                            if (hpos.x - hc.rect.min.x) < 7.0 || (hc.rect.max.x - hpos.x) < 7.0 {
+                                                ctx.set_cursor_icon(egui::CursorIcon::ResizeHorizontal);
+                                            } else {
+                                                ctx.set_cursor_icon(egui::CursorIcon::Grab);
+                                            }
+                                            break;
+                                        }
+                                    }
+                                }
+                            }
+
                             // Pointer Interactions
                             let ptr_down = ctx.input(|i| i.pointer.primary_pressed());
                             let ptr_held = ctx.input(|i| i.pointer.primary_down());
                             let ptr_up = ctx.input(|i| i.pointer.primary_released());
                             let ptr_pos = ctx.input(|i| i.pointer.interact_pos());
+
+                            if resp.double_clicked() {
+                                if let Some(pos) = ptr_pos {
+                                    for hc in hits.iter().rev() {
+                                        if hc.rect.contains(pos) && hc.track == TrackKind::Lyrics {
+                                            self.select_item(hc.track, hc.id.clone());
+                                            self.insp_tab = InspTab::Main;
+                                            break;
+                                        }
+                                    }
+                                }
+                            }
 
                             if ptr_down {
                                 if let Some(pos) = ptr_pos {
@@ -1992,6 +2272,7 @@ impl VibeCutApp {
                                     }
                                     if !handled && ruler_rect.contains(pos) {
                                         self.seek_to(((pos.x - track_left) / px).max(0.0) as f64);
+                                        self.drag = Some(DragMode::Scrub);
                                     } else if !handled && rect.contains(pos) {
                                         let mut matched = false;
                                         'outer: for hc in hits.iter().rev() {
@@ -2040,7 +2321,9 @@ impl VibeCutApp {
 
                             if ptr_held {
                                 if let Some(pos) = ptr_pos {
-                                    if self.drag.is_none() && (resp.dragged() || ruler_rect.contains(pos)) && pos.x >= track_left && pos.y >= rect.min.y && pos.y <= ruler_rect.max.y + 12.0 {
+                                    if matches!(self.drag, Some(DragMode::Scrub)) {
+                                        self.seek_to(((pos.x - track_left) / px).max(0.0) as f64);
+                                    } else if self.drag.is_none() && (resp.dragged() || ruler_rect.contains(pos)) && pos.x >= track_left && pos.y >= rect.min.y && pos.y <= ruler_rect.max.y + 12.0 {
                                         self.seek_to(((pos.x - track_left) / px).max(0.0) as f64);
                                     } else if let Some(mut dm) = self.drag.take() {
                                         self.process_timeline_drag(&mut dm, pos, px, &lane_rects);
@@ -2058,6 +2341,7 @@ impl VibeCutApp {
                                         | DragMode::TrimRight { moved, .. }
                                         | DragMode::Keyframe { moved, .. }
                                         | DragMode::Canvas { moved, .. } => (moved, None),
+                                        DragMode::Scrub => (false, None),
                                     };
                                     if was_moved {
                                         let mut st = self.store.lock().unwrap();
@@ -2103,11 +2387,12 @@ impl VibeCutApp {
             }
             DragMode::TrimLeft { track, id, orig_start, orig_dur, orig_in, start_x, moved } => {
                 let dt = ((pos.x - *start_x) / px) as f64;
-                if (pos.x - *start_x).abs() > 2.0 { *moved = true; }
+                if (pos.x - *start_x).abs() <= 2.0 && !*moved { return; }
                 let max_s = *orig_start + *orig_dur - 0.1;
                 let ns = clamp_f64(*orig_start + dt, 0.0, max_s);
                 let delta = ns - *orig_start;
                 let mut st = self.store.lock().unwrap();
+                if !*moved { st.snapshot_undo(); *moved = true; }
                 match *track {
                     TrackKind::Lyrics => if let Some(c) = st.project.lyrics_track.iter_mut().find(|x| x.id == *id) { c.start = (ns * 1000.0).round() / 1000.0; c.duration = ((*orig_dur - delta) * 1000.0).round() / 1000.0; }
                     TrackKind::Video => if let Some(c) = st.project.video_track.iter_mut().find(|x| x.id == *id) { c.start = (ns * 1000.0).round() / 1000.0; c.duration = ((*orig_dur - delta) * 1000.0).round() / 1000.0; c.in_point = (*orig_in + delta).max(0.0); }
@@ -2116,9 +2401,10 @@ impl VibeCutApp {
             }
             DragMode::TrimRight { track, id, orig_dur, orig_layer, orig_starts, start_x, moved } => {
                 let dt = ((pos.x - *start_x) / px) as f64;
-                if (pos.x - *start_x).abs() > 2.0 { *moved = true; }
+                if (pos.x - *start_x).abs() <= 2.0 && !*moved { return; }
                 let nd = (*orig_dur + dt).max(0.1);
                 let mut st = self.store.lock().unwrap();
+                if !*moved { st.snapshot_undo(); *moved = true; }
                 let mut cur_start = 0.0;
                 match *track {
                     TrackKind::Lyrics => if let Some(c) = st.project.lyrics_track.iter_mut().find(|x| x.id == *id) { c.duration = (nd * 1000.0).round() / 1000.0; cur_start = c.start; }
@@ -2129,8 +2415,9 @@ impl VibeCutApp {
             }
             DragMode::Keyframe { track, id, kf_idx, orig_time, start_x, moved } => {
                 let dt = ((pos.x - *start_x) / px) as f64;
-                if (pos.x - *start_x).abs() > 2.0 { *moved = true; }
+                if (pos.x - *start_x).abs() <= 2.0 && !*moved { return; }
                 let mut st = self.store.lock().unwrap();
+                if !*moved { st.snapshot_undo(); *moved = true; }
                 let new_ph = match *track {
                     TrackKind::Lyrics => st.project.lyrics_track.iter_mut().find(|x| x.id == *id).and_then(|c| {
                         let nt = clamp_f64(*orig_time + dt, 0.0, c.duration);
@@ -2147,7 +2434,7 @@ impl VibeCutApp {
                 drop(st);
                 if let Some(ph) = new_ph { self.playhead = ph; }
             }
-            DragMode::Canvas { .. } => {}
+            DragMode::Canvas { .. } | DragMode::Scrub => {}
         }
     }
 
@@ -2263,9 +2550,16 @@ impl VibeCutApp {
                         }
                         painter.rect_stroke(canvas_rect, 2.0, Stroke::new(1.0_f32, Color32::from_rgb(30, 30, 38)));
 
-                        let sx = disp_w / (settings.width.min(960) as f32);
-                        let sy = disp_h / (settings.height.min(720) as f32);
-                        if let Some((cx, cy, bw, bh)) = self.last_selected_box {
+                        let (pw, ph) = self.preview_dims_wh;
+                        let sx = disp_w / (pw.max(1) as f32);
+                        let sy = disp_h / (ph.max(1) as f32);
+                        let sel_lyric_box = match &self.selected {
+                            Some(Selection { track: TrackKind::Lyrics, id }) => {
+                                self.visible_lyric_boxes.iter().find(|(cid, _)| cid == id).map(|(_, b)| *b)
+                            }
+                            _ => None,
+                        };
+                        if let Some((cx, cy, bw, bh)) = sel_lyric_box {
                             let pad_x = 16.0 * sx;
                             let pad_y = 10.0 * sy;
                             let br = Rect::from_center_size(
@@ -2280,24 +2574,56 @@ impl VibeCutApp {
                         }
 
                         let resp = ui.interact(canvas_rect, ui.id().with("gpu_canvas_drag"), Sense::click_and_drag());
+                        // Hit-test visible lyrics on Canvas so clicking directly on text selects it like CapCut!
+                        let boxes_snap = self.visible_lyric_boxes.clone();
+                        let hit_lyric_at = |pt: Pos2| -> Option<String> {
+                            for (cid, (cx, cy, bw, bh)) in boxes_snap.iter().rev() {
+                                let br = Rect::from_center_size(
+                                    Pos2::new(canvas_rect.min.x + cx * sx, canvas_rect.min.y + cy * sy),
+                                    Vec2::new(bw * sx + 32.0 * sx, bh * sy + 20.0 * sy),
+                                );
+                                if br.contains(pt) {
+                                    return Some(cid.clone());
+                                }
+                            }
+                            None
+                        };
+                        if resp.hovered() {
+                            if let Some(hp) = ctx.input(|i| i.pointer.hover_pos()) {
+                                if hit_lyric_at(hp).is_some() {
+                                    ctx.set_cursor_icon(egui::CursorIcon::Move);
+                                }
+                            }
+                        }
                         if resp.double_clicked() {
                             self.toggle_player_fullscreen(ctx);
+                        } else if resp.clicked() {
+                            if let Some(pt) = resp.interact_pointer_pos() {
+                                if let Some(cid) = hit_lyric_at(pt) {
+                                    self.select_item(TrackKind::Lyrics, cid);
+                                }
+                            }
                         }
                         if resp.drag_started() {
-                            if let (Some(sel), Some(pos)) = (self.selected.clone(), resp.interact_pointer_pos()) {
-                                if sel.track != TrackKind::Audio {
-                                    let st = self.store.lock().unwrap();
-                                    let kf = match sel.track {
-                                        TrackKind::Lyrics => st.project.lyrics_track.iter().find(|c| c.id == sel.id).map(|c| eval_keyframes(&c.keyframes, clamp_f64(self.playhead - c.start, 0.0, c.duration))),
-                                        TrackKind::Video => st.project.video_track.iter().find(|c| c.id == sel.id).map(|c| eval_keyframes(&c.keyframes, clamp_f64(self.playhead - c.start, 0.0, c.duration))),
-                                        TrackKind::Audio => None,
-                                    }.unwrap_or_default();
-                                    drop(st);
-                                    self.drag = Some(DragMode::Canvas {
-                                        track: sel.track, id: sel.id,
-                                        start_x_val: kf.x, start_y_val: kf.y, start_mouse: pos,
-                                        guide_x: None, guide_y: None, cur_x: kf.x, cur_y: kf.y, moved: false,
-                                    });
+                            if let Some(pos) = resp.interact_pointer_pos() {
+                                if let Some(cid) = hit_lyric_at(pos) {
+                                    self.select_item(TrackKind::Lyrics, cid);
+                                }
+                                if let Some(sel) = self.selected.clone() {
+                                    if sel.track != TrackKind::Audio {
+                                        let st = self.store.lock().unwrap();
+                                        let kf = match sel.track {
+                                            TrackKind::Lyrics => st.project.lyrics_track.iter().find(|c| c.id == sel.id).map(|c| eval_keyframes(&c.keyframes, clamp_f64(self.playhead - c.start, 0.0, c.duration))),
+                                            TrackKind::Video => st.project.video_track.iter().find(|c| c.id == sel.id).map(|c| eval_keyframes(&c.keyframes, clamp_f64(self.playhead - c.start, 0.0, c.duration))),
+                                            TrackKind::Audio => None,
+                                        }.unwrap_or_default();
+                                        drop(st);
+                                        self.drag = Some(DragMode::Canvas {
+                                            track: sel.track, id: sel.id,
+                                            start_x_val: kf.x, start_y_val: kf.y, start_mouse: pos,
+                                            guide_x: None, guide_y: None, cur_x: kf.x, cur_y: kf.y, moved: false,
+                                        });
+                                    }
                                 }
                             }
                         }
@@ -2305,36 +2631,43 @@ impl VibeCutApp {
                             if let (Some(DragMode::Canvas { track, ref id, start_x_val, start_y_val, start_mouse, ref mut guide_x, ref mut guide_y, ref mut cur_x, ref mut cur_y, ref mut moved }), Some(pos)) = (&mut self.drag, resp.interact_pointer_pos()) {
                                 let dx = ((pos.x - start_mouse.x) / sx) as f64;
                                 let dy = ((pos.y - start_mouse.y) / sy) as f64;
-                                if dx.abs() > 1.0 || dy.abs() > 1.0 { *moved = true; }
-                                let mut nx = (*start_x_val + dx).round();
-                                let mut ny = (*start_y_val + dy).round();
-                                *guide_x = None;
-                                *guide_y = None;
-                                let third_y = (settings.height.min(720) as f64 * 0.24).round();
-                                if nx.abs() <= 12.0 { nx = 0.0; *guide_x = Some(canvas_rect.center().x); }
-                                if ny.abs() <= 12.0 { ny = 0.0; *guide_y = Some(canvas_rect.center().y); }
-                                else if (ny - third_y).abs() <= 10.0 { ny = third_y; *guide_y = Some(canvas_rect.center().y + third_y as f32 * sy); }
-                                else if (ny + third_y).abs() <= 10.0 { ny = -third_y; *guide_y = Some(canvas_rect.center().y - third_y as f32 * sy); }
-                                *cur_x = nx;
-                                *cur_y = ny;
+                                if dx.abs() <= 1.0 && dy.abs() <= 1.0 && !*moved {
+                                    // Wait for tiny threshold before snapshotting undo
+                                } else {
+                                    let mut nx = (*start_x_val + dx).round();
+                                    let mut ny = (*start_y_val + dy).round();
+                                    *guide_x = None;
+                                    *guide_y = None;
+                                    let third_y = (ph as f64 * 0.24).round();
+                                    if nx.abs() <= 12.0 { nx = 0.0; *guide_x = Some(canvas_rect.center().x); }
+                                    if ny.abs() <= 12.0 { ny = 0.0; *guide_y = Some(canvas_rect.center().y); }
+                                    else if (ny - third_y).abs() <= 10.0 { ny = third_y; *guide_y = Some(canvas_rect.center().y + third_y as f32 * sy); }
+                                    else if (ny + third_y).abs() <= 10.0 { ny = -third_y; *guide_y = Some(canvas_rect.center().y - third_y as f32 * sy); }
+                                    *cur_x = nx;
+                                    *cur_y = ny;
 
-                                let mut st = self.store.lock().unwrap();
-                                match *track {
-                                    TrackKind::Lyrics => if let Some(c) = st.project.lyrics_track.iter_mut().find(|x| x.id == *id) {
-                                        let rel = clamp_f64(self.playhead - c.start, 0.0, c.duration);
-                                        let mut cur = eval_keyframes(&c.keyframes, rel);
-                                        cur.x = nx; cur.y = ny;
-                                        upsert_kf(&mut c.keyframes, rel, cur, "ease_out");
+                                    let mut st = self.store.lock().unwrap();
+                                    if !*moved {
+                                        st.snapshot_undo();
+                                        *moved = true;
                                     }
-                                    TrackKind::Video => if let Some(c) = st.project.video_track.iter_mut().find(|x| x.id == *id) {
-                                        let rel = clamp_f64(self.playhead - c.start, 0.0, c.duration);
-                                        let mut cur = eval_keyframes(&c.keyframes, rel);
-                                        cur.x = nx; cur.y = ny;
-                                        upsert_kf(&mut c.keyframes, rel, cur, "ease_out");
+                                    match *track {
+                                        TrackKind::Lyrics => if let Some(c) = st.project.lyrics_track.iter_mut().find(|x| x.id == *id) {
+                                            let rel = clamp_f64(self.playhead - c.start, 0.0, c.duration);
+                                            let mut cur = eval_keyframes(&c.keyframes, rel);
+                                            cur.x = nx; cur.y = ny;
+                                            upsert_kf(&mut c.keyframes, rel, cur, "ease_out");
+                                        }
+                                        TrackKind::Video => if let Some(c) = st.project.video_track.iter_mut().find(|x| x.id == *id) {
+                                            let rel = clamp_f64(self.playhead - c.start, 0.0, c.duration);
+                                            let mut cur = eval_keyframes(&c.keyframes, rel);
+                                            cur.x = nx; cur.y = ny;
+                                            upsert_kf(&mut c.keyframes, rel, cur, "ease_out");
+                                        }
+                                        TrackKind::Audio => {}
                                     }
-                                    TrackKind::Audio => {}
+                                    st.revision += 1;
                                 }
-                                st.revision += 1;
                             }
                         }
                         if resp.drag_stopped() {
@@ -2372,7 +2705,16 @@ impl VibeCutApp {
                                 if icon_btn(ui, Icon::Fullscreen, false, "Xem toàn màn hình (F / nháy đúp video)").clicked() {
                                     self.toggle_player_fullscreen(ctx);
                                 }
-                                ui.add_space(4.0);
+                                if icon_btn(
+                                    ui,
+                                    if self.muted_audio { Icon::SoundOff } else { Icon::SoundOn },
+                                    self.muted_audio,
+                                    if self.muted_audio { "Bật lại tiếng xem trước" } else { "Tắt tiếng xem trước" },
+                                ).clicked() {
+                                    self.muted_audio = !self.muted_audio;
+                                    if self.muted_audio { self.audio.stop(); } else { self.sync_audio_playback(); }
+                                }
+                                ui.add_space(2.0);
                                 let cur_asp = settings.aspect.clone();
                                 let asp_resp = egui::ComboBox::from_id_salt("asp_sel")
                                     .selected_text(&cur_asp)
@@ -2676,6 +3018,8 @@ impl eframe::App for VibeCutApp {
             ctx.request_repaint();
         }
 
+        self.validate_selection();
+        self.handle_dropped_files(ctx);
         self.handle_shortcuts(ctx);
         self.update_preview_and_thumbs(ctx);
 
@@ -2688,6 +3032,19 @@ impl eframe::App for VibeCutApp {
         self.ui_center_player(ctx);
         if !self.player_fullscreen {
             self.ui_modals(ctx);
+        }
+
+        // Clean drag-and-drop file import overlay
+        let hovering_files = ctx.input(|i| !i.raw.hovered_files.is_empty());
+        if hovering_files {
+            let sr = ctx.screen_rect();
+            let p = ctx.layer_painter(egui::LayerId::new(egui::Order::Foreground, egui::Id::new("drop_overlay")));
+            p.rect_filled(sr, 0.0, Color32::from_rgba_unmultiplied(6, 10, 14, 175));
+            let box_r = Rect::from_center_size(sr.center(), Vec2::new(360.0, 92.0));
+            p.rect_filled(box_r, Rounding::same(12.0), BG_PANEL);
+            p.rect_stroke(box_r, Rounding::same(12.0), Stroke::new(2.0_f32, ACCENT));
+            p.text(Pos2::new(box_r.center().x, box_r.center().y - 10.0), Align2::CENTER_CENTER, "Thả tệp để nhập vào VibeCut", FontId::proportional(15.0), TEXT_PRI);
+            p.text(Pos2::new(box_r.center().x, box_r.center().y + 14.0), Align2::CENTER_CENTER, "Hỗ trợ Video (MP4/MOV), Nhạc (MP3/WAV) & Phụ đề (SRT/LRC)", FontId::proportional(11.0), ACCENT);
         }
     }
 }
@@ -2900,8 +3257,8 @@ fn apply_studio_theme(ctx: &egui::Context) {
     style.spacing.item_spacing = Vec2::new(6.0, 5.0);
     style.spacing.button_padding = Vec2::new(9.0, 4.5);
     style.spacing.slider_width = 124.0;
-    // Show tool names almost instantly on hover (default egui waits 0.5s & requires mouse completely still)
-    style.interaction.tooltip_delay = 0.06;
+    // Show tool names immediately on the first hover frame (0.0s delay prevents missed tooltips when idle)
+    style.interaction.tooltip_delay = 0.0;
     style.interaction.show_tooltips_only_when_still = false;
 
     let mut v = egui::Visuals::dark();
@@ -2986,7 +3343,7 @@ fn detail_row(ui: &mut Ui, k: &str, v: &str) {
             ui.label(RichText::new(v).size(11.5).color(TEXT_PRI));
         });
     });
-    ui.add_space(6.0);
+    ui.add_space(3.0);
 }
 
 fn style_toggle(ui: &mut Ui, label: &str, active: bool) -> bool {
@@ -3269,8 +3626,12 @@ fn keyframe_panel_ui(ui: &mut Ui, kfs: &mut Vec<Keyframe>, rel_t: f64, is_lyric:
         ui.label(RichText::new(format!("Mốc +{:.2}s", rel_t)).size(11.5).color(TEXT_SEC));
         ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
             let lbl = if active_idx.is_some() { "Cập nhật" } else { "+ Đặt mốc" };
-            if ui.small_button(lbl).clicked() {
+            if attach_tooltip(ui.small_button(lbl), "Lưu vị trí / tỷ lệ / góc xoay tại thời điểm này (K)").clicked() {
                 upsert_kf(kfs, rel_t, cur, &ease);
+                ch = true;
+            }
+            if !kfs.is_empty() && attach_tooltip(ui.small_button("Đặt lại"), "Xóa các mốc biến đổi và đưa về giữa khung").clicked() {
+                kfs.clear();
                 ch = true;
             }
         });
@@ -3303,8 +3664,8 @@ fn keyframe_panel_ui(ui: &mut Ui, kfs: &mut Vec<Keyframe>, rel_t: f64, is_lyric:
         let mut del_i = None;
         ui.horizontal_wrapped(|ui| {
             for (i, k) in kfs.iter().enumerate() {
-                if ui.small_button(format!("{:.2}s", k.time)).clicked() { jump_to = Some(k.time); }
-                if ui.small_button("×").clicked() { del_i = Some(i); }
+                if attach_tooltip(ui.small_button(format!("{:.2}s", k.time)), "Nhảy đầu phát tới mốc Keyframe này").clicked() { jump_to = Some(k.time); }
+                if attach_tooltip(ui.small_button("×"), "Xóa mốc Keyframe này").clicked() { del_i = Some(i); }
             }
         });
         if let Some(di) = del_i { kfs.remove(di); ch = true; }

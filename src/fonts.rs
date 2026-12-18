@@ -280,12 +280,13 @@ impl FontEngine {
         t: f64,
         w: usize,
         h: usize,
+        res_scale: f32,
         rgba: &mut [u8],
-        selected_id: Option<&str>,
-    ) -> Option<(f32, f32, f32, f32)> {
+    ) -> Vec<(String, (f32, f32, f32, f32))> {
         let mut indices: Vec<usize> = (0..cues.len()).collect();
         indices.sort_by_key(|&i| cues[i].layer);
-        let mut selected_box = None;
+        let mut boxes = Vec::new();
+        let rs = res_scale.clamp(0.25, 8.0);
 
         for idx in indices {
             let cue = &cues[idx];
@@ -293,13 +294,11 @@ impl FontEngine {
             if rel_t < 0.0 || rel_t >= cue.duration {
                 continue;
             }
-            if let Some(bx) = self.render_one_cue(cue, rel_t, w, h, rgba) {
-                if selected_id == Some(cue.id.as_str()) {
-                    selected_box = Some(bx);
-                }
+            if let Some(bx) = self.render_one_cue(cue, rel_t, w, h, rs, rgba) {
+                boxes.push((cue.id.clone(), bx));
             }
         }
-        selected_box
+        boxes
     }
 
     fn render_one_cue(
@@ -308,6 +307,7 @@ impl FontEngine {
         rel_t: f64,
         w: usize,
         h: usize,
+        res_scale: f32,
         rgba: &mut [u8],
     ) -> Option<(f32, f32, f32, f32)> {
         let dur = cue.duration.max(0.05);
@@ -352,11 +352,15 @@ impl FontEngine {
             acc_fonts.push(self.ensure_loaded(fid));
         }
 
-        let scale_f = (kf.scale as f32).clamp(0.15, 3.5);
-        let cx = w as f32 * 0.5 + kf.x as f32;
-        let cy = h as f32 * 0.5 + cue.y_offset as f32 + kf.y as f32;
+        let scale_f = (kf.scale as f32).clamp(0.15, 3.5) * res_scale;
+        let cx = w as f32 * 0.5 + kf.x as f32 * res_scale;
+        let cy = h as f32 * 0.5 + (cue.y_offset + kf.y) as f32 * res_scale;
         let base_sz = (cue.base_size as f32 * scale_f).max(8.0);
         let spacing = (cue.spacing.unwrap_or(cue.base_size * 0.32) as f32) * scale_f;
+
+        let need_layer = kf.rotation.abs() > 0.1 || an.blur > 0.3;
+        let mut scratch = if need_layer { vec![0u8; w * h * 4] } else { Vec::new() };
+        let target: &mut [u8] = if need_layer { &mut scratch } else { rgba };
 
         // 1. CapCut Text Background Plate
         if cue.plate_opacity > 0.01 && !cue.tokens.is_empty() {
@@ -373,7 +377,7 @@ impl FontEngine {
             let col = parse_hex_color(&cue.plate_color);
             let pa = (cue.plate_opacity as f32 * master_alpha).clamp(0.0, 1.0);
             draw_rounded_rect(
-                rgba, w, h,
+                target, w, h,
                 cx - pw * 0.5, cy - ph * 0.5, pw, ph,
                 (cue.plate_radius as f32 * scale_f).max(0.0),
                 col, pa,
@@ -394,7 +398,7 @@ impl FontEngine {
                 let ow = self.measure_str(fid, osz, ov_txt, 0.0);
                 let baseline_y = oy + osz * 0.30;
                 self.draw_styled_text(
-                    rgba, w, h, fid, osz, ov_txt, cx - ow * 0.5, baseline_y,
+                    target, w, h, fid, osz, ov_txt, cx - ow * 0.5, baseline_y,
                     ocol, oglow, (cue.overlay_glow_radius.unwrap_or(18.0) * kf.glow) as f32 * scale_f,
                     oalpha, 0.0, [0, 0, 0], 0.0, false, false, false, "none",
                 );
@@ -413,7 +417,7 @@ impl FontEngine {
                 let ax = cx + acc.dx as f32 * scale_f - aw * 0.5;
                 let ay = cy + acc.dy as f32 * scale_f + asz * 0.32;
                 self.draw_styled_text(
-                    rgba, w, h, &acc_fonts[i], asz, &acc.text, ax, ay,
+                    target, w, h, &acc_fonts[i], asz, &acc.text, ax, ay,
                     acol, aglow, (acc.glow_radius.unwrap_or(16.0) * kf.glow) as f32 * scale_f,
                     aalpha, 0.0, [0, 0, 0], 0.0, false, false, false, "none",
                 );
@@ -434,7 +438,7 @@ impl FontEngine {
                 let tw = self.measure_str(&tok_fonts[0], tsz, &txt, ls);
                 box_w = tw;
                 box_h = tsz * 1.25;
-                self.draw_token(rgba, w, h, tk, &tok_fonts[0], &txt, tsz, ls, cx - tw * 0.5, cy + tsz * 0.32, p * master_alpha, kf.glow as f32, scale_f);
+                self.draw_token(target, w, h, tk, &tok_fonts[0], &txt, tsz, ls, cx - tw * 0.5, cy + tsz * 0.32, p * master_alpha, kf.glow as f32, scale_f);
             }
         } else if !cue.tokens.is_empty() {
             let vis: Vec<(usize, &LyricToken, String, f32, f32, f32)> = cue
@@ -461,10 +465,18 @@ impl FontEngine {
                 for (i, tk, txt, tsz, ls, tw) in vis {
                     let p = crate::model::apply_easing((rel_t - tk.appear_offset) / 0.10, "ease_out") as f32;
                     let ty = baseline_y + (tk.dy.unwrap_or(0.0) as f32) * scale_f;
-                    self.draw_token(rgba, w, h, tk, &tok_fonts[i], &txt, tsz, ls, x, ty, p * master_alpha, kf.glow as f32, scale_f);
+                    self.draw_token(target, w, h, tk, &tok_fonts[i], &txt, tsz, ls, x, ty, p * master_alpha, kf.glow as f32, scale_f);
                     x += tw + spacing;
                 }
             }
+        }
+
+        if need_layer {
+            if an.blur > 0.3 {
+                let brad = ((an.blur as f32 * 0.6 * res_scale).round() as usize).clamp(1, 14);
+                blur_rgba_alpha(&mut scratch, w, h, brad);
+            }
+            composite_layer_rotated(rgba, &scratch, w, h, cx, cy, kf.rotation as f32);
         }
 
         if box_w > 0.0 { Some((cx, cy, box_w, box_h)) } else { None }
@@ -926,11 +938,142 @@ fn blit_mask_shaded<F: Fn(usize, usize) -> [u8; 3]>(
 
 #[inline]
 fn blend_pixel(rgba: &mut [u8], off: usize, col: [u8; 3], a: f32) {
-    let inv = 1.0 - a;
-    rgba[off] = (rgba[off] as f32 * inv + col[0] as f32 * a).min(255.0) as u8;
-    rgba[off + 1] = (rgba[off + 1] as f32 * inv + col[1] as f32 * a).min(255.0) as u8;
-    rgba[off + 2] = (rgba[off + 2] as f32 * inv + col[2] as f32 * a).min(255.0) as u8;
-    rgba[off + 3] = 255;
+    let dst_a = rgba[off + 3] as f32 / 255.0;
+    if dst_a >= 0.999 {
+        let inv = 1.0 - a;
+        rgba[off] = (rgba[off] as f32 * inv + col[0] as f32 * a).min(255.0) as u8;
+        rgba[off + 1] = (rgba[off + 1] as f32 * inv + col[1] as f32 * a).min(255.0) as u8;
+        rgba[off + 2] = (rgba[off + 2] as f32 * inv + col[2] as f32 * a).min(255.0) as u8;
+        rgba[off + 3] = 255;
+    } else {
+        // Porter-Duff SrcOver for transparent scratch layers (rotation / blur_in / blur_out)
+        let out_a = a + dst_a * (1.0 - a);
+        if out_a <= 1e-4 {
+            return;
+        }
+        let inv_da = dst_a * (1.0 - a);
+        rgba[off] = ((col[0] as f32 * a + rgba[off] as f32 * inv_da) / out_a).clamp(0.0, 255.0) as u8;
+        rgba[off + 1] = ((col[1] as f32 * a + rgba[off + 1] as f32 * inv_da) / out_a).clamp(0.0, 255.0) as u8;
+        rgba[off + 2] = ((col[2] as f32 * a + rgba[off + 2] as f32 * inv_da) / out_a).clamp(0.0, 255.0) as u8;
+        rgba[off + 3] = (out_a * 255.0).clamp(0.0, 255.0) as u8;
+    }
+}
+
+fn blur_rgba_alpha(rgba: &mut [u8], w: usize, h: usize, radius: usize) {
+    if radius == 0 || w == 0 || h == 0 {
+        return;
+    }
+    let rad = radius.min(14);
+    let mut tmp = vec![0u8; w * h * 4];
+    let win = (rad * 2 + 1) as u32;
+    // Premultiply before blurring so transparent black pixels never darken edges
+    for px in rgba.chunks_exact_mut(4) {
+        let a = px[3] as u32;
+        px[0] = ((px[0] as u32 * a) / 255) as u8;
+        px[1] = ((px[1] as u32 * a) / 255) as u8;
+        px[2] = ((px[2] as u32 * a) / 255) as u8;
+    }
+    for y in 0..h {
+        let row = y * w * 4;
+        let mut s = [0u32; 4];
+        for dx in -(rad as isize)..=(rad as isize) {
+            let sx = dx.clamp(0, w as isize - 1) as usize;
+            let o = row + sx * 4;
+            for c in 0..4 { s[c] += rgba[o + c] as u32; }
+        }
+        for x in 0..w {
+            let o = row + x * 4;
+            for c in 0..4 { tmp[o + c] = (s[c] / win) as u8; }
+            let sub_x = (x as isize - rad as isize).clamp(0, w as isize - 1) as usize;
+            let add_x = (x as isize + rad as isize + 1).clamp(0, w as isize - 1) as usize;
+            let os = row + sub_x * 4;
+            let oa = row + add_x * 4;
+            for c in 0..4 { s[c] = s[c] + rgba[oa + c] as u32 - rgba[os + c] as u32; }
+        }
+    }
+    for x in 0..w {
+        let mut s = [0u32; 4];
+        for dy in -(rad as isize)..=(rad as isize) {
+            let sy = dy.clamp(0, h as isize - 1) as usize;
+            let o = (sy * w + x) * 4;
+            for c in 0..4 { s[c] += tmp[o + c] as u32; }
+        }
+        for y in 0..h {
+            let o = (y * w + x) * 4;
+            let a = (s[3] / win).min(255);
+            if a > 0 {
+                rgba[o] = (((s[0] / win) * 255) / a).min(255) as u8;
+                rgba[o + 1] = (((s[1] / win) * 255) / a).min(255) as u8;
+                rgba[o + 2] = (((s[2] / win) * 255) / a).min(255) as u8;
+                rgba[o + 3] = a as u8;
+            } else {
+                rgba[o..o + 4].fill(0);
+            }
+            let sub_y = (y as isize - rad as isize).clamp(0, h as isize - 1) as usize;
+            let add_y = (y as isize + rad as isize + 1).clamp(0, h as isize - 1) as usize;
+            let os = (sub_y * w + x) * 4;
+            let oa = (add_y * w + x) * 4;
+            for c in 0..4 { s[c] = s[c] + tmp[oa + c] as u32 - tmp[os + c] as u32; }
+        }
+    }
+}
+
+fn composite_layer_rotated(dst: &mut [u8], src: &[u8], w: usize, h: usize, cx: f32, cy: f32, deg: f32) {
+    if deg.abs() <= 0.1 {
+        for i in (0..dst.len()).step_by(4) {
+            let sa = src[i + 3];
+            if sa == 0 { continue; }
+            blend_pixel(dst, i, [src[i], src[i + 1], src[i + 2]], sa as f32 / 255.0);
+        }
+        return;
+    }
+    let rad = deg.to_radians();
+    let cos_a = rad.cos();
+    let sin_a = rad.sin();
+    let wf = w as f32;
+    let hf = h as f32;
+    for y in 0..h {
+        let dy = y as f32 - cy;
+        let row = y * w * 4;
+        for x in 0..w {
+            let dx = x as f32 - cx;
+            // Inverse rotate to sample source
+            let sx = dx * cos_a + dy * sin_a + cx;
+            let sy = -dx * sin_a + dy * cos_a + cy;
+            if sx < 0.0 || sy < 0.0 || sx >= wf - 1.0 || sy >= hf - 1.0 {
+                continue;
+            }
+            let x0 = sx as usize;
+            let y0 = sy as usize;
+            let fx = sx - x0 as f32;
+            let fy = sy - y0 as f32;
+            let i00 = (y0 * w + x0) * 4;
+            let i10 = i00 + 4;
+            let i01 = i00 + w * 4;
+            let i11 = i01 + 4;
+            let a00 = src[i00 + 3] as f32;
+            let a10 = src[i10 + 3] as f32;
+            let a01 = src[i01 + 3] as f32;
+            let a11 = src[i11 + 3] as f32;
+            if a00 + a10 + a01 + a11 < 1.0 {
+                continue;
+            }
+            let w00 = (1.0 - fx) * (1.0 - fy);
+            let w10 = fx * (1.0 - fy);
+            let w01 = (1.0 - fx) * fy;
+            let w11 = fx * fy;
+            let a = (a00 * w00 + a10 * w10 + a01 * w01 + a11 * w11) / 255.0;
+            if a <= 0.005 { continue; }
+            let sample_c = |c: usize| -> u8 {
+                let num = src[i00 + c] as f32 * a00 * w00
+                    + src[i10 + c] as f32 * a10 * w10
+                    + src[i01 + c] as f32 * a01 * w01
+                    + src[i11 + c] as f32 * a11 * w11;
+                (num / (a * 255.0)).clamp(0.0, 255.0) as u8
+            };
+            blend_pixel(dst, row + x * 4, [sample_c(0), sample_c(1), sample_c(2)], a);
+        }
+    }
 }
 
 #[allow(clippy::too_many_arguments)]
@@ -991,5 +1134,43 @@ mod tests {
             let lit = buf.chunks_exact(4).filter(|p| p[0] > 0 || p[1] > 0 || p[2] > 0).count();
             assert!(lit > 40, "effect '{}' rendered too few pixels ({})", fx.id, lit);
         }
+    }
+
+    #[test]
+    fn lyric_rotation_blur_and_resolution_scaling_render() {
+        let user = std::env::var("USERPROFILE").unwrap_or_else(|_| r"C:\Users\ACER".into());
+        let fonts_dir = PathBuf::from(&user)
+            .join(".gemini").join("antigravity").join("scratch").join("vibecut-studio").join("fonts");
+        if !fonts_dir.exists() {
+            return;
+        }
+        let mut fe = FontEngine::new(&fonts_dir, Path::new("__no_svn__"));
+        let mut cue = crate::model::make_simple_cue(0.0, 3.0, "Xin chào");
+        cue.anim_in = "blur_in".into();
+        cue.keyframes.push(crate::model::Keyframe {
+            time: 0.0,
+            x: Some(20.0),
+            y: Some(-10.0),
+            scale: Some(1.1),
+            rotation: Some(15.0),
+            opacity: Some(1.0),
+            glow: Some(1.0),
+            easing: Some("linear".into()),
+        });
+        let cues = vec![cue];
+
+        let mut buf_720 = vec![0u8; 320 * 240 * 4];
+        for px in buf_720.chunks_exact_mut(4) { px[3] = 255; }
+        let boxes_720 = fe.render_lyrics_onto(&cues, 0.12, 320, 240, 1.0, &mut buf_720);
+        assert_eq!(boxes_720.len(), 1);
+        let lit_720 = buf_720.chunks_exact(4).filter(|p| p[0] > 5 || p[1] > 5 || p[2] > 5).count();
+        assert!(lit_720 > 100);
+
+        let mut buf_2x = vec![0u8; 640 * 480 * 4];
+        for px in buf_2x.chunks_exact_mut(4) { px[3] = 255; }
+        let boxes_2x = fe.render_lyrics_onto(&cues, 0.5, 640, 480, 2.0, &mut buf_2x);
+        assert_eq!(boxes_2x.len(), 1);
+        // Box width at 2x resolution must scale proportionally (~2x of 1x box width)
+        assert!(boxes_2x[0].1 .2 > boxes_720[0].1 .2 * 1.6);
     }
 }

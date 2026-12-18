@@ -334,6 +334,10 @@ fn handle_action(action: &str, payload: &Value, store: &Arc<Mutex<ProjectStore>>
         }
         "set_animation" => {
             let id = payload.get("itemId").and_then(|v| v.as_str()).unwrap_or("");
+            if !st.project.lyrics_track.iter().any(|c| c.id == id) {
+                return (400, json!({ "ok": false, "error": "Lyric item not found" }));
+            }
+            st.snapshot_undo();
             let Some(cue) = st.project.lyrics_track.iter_mut().find(|c| c.id == id) else {
                 return (400, json!({ "ok": false, "error": "Lyric item not found" }));
             };
@@ -511,7 +515,10 @@ pub fn run_mcp_stdio(
                     "export_video" => ("POST", "/api/export", args),
                     other => ("POST", "/api/action", json!({ "action": other, "payload": args })),
                 };
-                let (_, out) = handle_ipc_request(m, ep, &b, &store, &builtin_fonts_dir, &svn_fonts_dir, &uploads_dir, &dummy_ctx);
+                let out = try_forward_to_live_window(m, ep, &b).unwrap_or_else(|| {
+                    let (_, local_out) = handle_ipc_request(m, ep, &b, &store, &builtin_fonts_dir, &svn_fonts_dir, &uploads_dir, &dummy_ctx);
+                    local_out
+                });
                 json!({ "content": [{ "type": "text", "text": serde_json::to_string_pretty(&out).unwrap_or_default() }] })
             }
             _ => continue,
@@ -523,4 +530,25 @@ pub fn run_mcp_stdio(
             let _ = stdout.flush();
         }
     }
+}
+
+/// Forward an MCP tool call to the running VibeCut GUI window if its live IPC server is reachable.
+fn try_forward_to_live_window(method: &str, path: &str, body: &Value) -> Option<Value> {
+    use std::io::Read;
+    use std::net::{SocketAddr, TcpStream};
+    use std::time::Duration;
+
+    let addr: SocketAddr = format!("127.0.0.1:{}", LIVE_API_PORT).parse().ok()?;
+    let mut stream = TcpStream::connect_timeout(&addr, Duration::from_millis(120)).ok()?;
+    let _ = stream.set_read_timeout(Some(Duration::from_secs(15)));
+    let body_bytes = if method == "GET" { String::new() } else { body.to_string() };
+    let req = format!(
+        "{} {} HTTP/1.1\r\nHost: 127.0.0.1:{}\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{}",
+        method, path, LIVE_API_PORT, body_bytes.len(), body_bytes
+    );
+    stream.write_all(req.as_bytes()).ok()?;
+    let mut resp = String::new();
+    stream.read_to_string(&mut resp).ok()?;
+    let (_, json_part) = resp.split_once("\r\n\r\n")?;
+    serde_json::from_str(json_part).ok()
 }
