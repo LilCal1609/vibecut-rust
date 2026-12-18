@@ -347,8 +347,7 @@ impl VibeCutApp {
             return;
         }
         let proj = self.store.lock().unwrap().project.clone();
-        let active = proj.audio_track.iter().find(|c| self.playhead >= c.start && self.playhead < c.start + c.duration);
-        if let Some(a) = active {
+        if let Some(a) = proj.audio_track.iter().find(|c| self.playhead >= c.start && self.playhead < c.start + c.duration) {
             if let Some(m) = proj.media.iter().find(|x| x.id == a.media_id) {
                 self.audio.ensure_prepared(&m.id, &m.path, &self.repaint_ctx);
                 let rel = self.playhead - a.start;
@@ -357,6 +356,17 @@ impl VibeCutApp {
                 if a.fade_out > 0.01 && a.duration - rel < a.fade_out { vol *= ((a.duration - rel) / a.fade_out) as f32; }
                 if self.audio.current_clip_id() != Some(a.id.as_str()) {
                     self.audio.start_playback(&a.id, &m.id, a.in_point + rel, vol);
+                } else {
+                    self.audio.update_volume(vol);
+                }
+            }
+        } else if let Some(v) = proj.video_track.iter().rev().find(|c| !c.muted && c.volume > 0.01 && self.playhead >= c.start && self.playhead < c.start + c.duration) {
+            if let Some(m) = proj.media.iter().find(|x| x.id == v.media_id) {
+                self.audio.ensure_prepared(&m.id, &m.path, &self.repaint_ctx);
+                let rel = self.playhead - v.start;
+                let vol = v.volume as f32;
+                if self.audio.current_clip_id() != Some(v.id.as_str()) {
+                    self.audio.start_playback(&v.id, &m.id, v.in_point + rel * v.speed, vol);
                 } else {
                     self.audio.update_volume(vol);
                 }
@@ -617,6 +627,13 @@ impl VibeCutApp {
         for a in &proj.audio_track {
             if let Some(m) = proj.media.iter().find(|x| x.id == a.media_id) {
                 self.audio.ensure_prepared(&m.id, &m.path, &self.repaint_ctx);
+            }
+        }
+        for v in &proj.video_track {
+            if !v.muted && v.volume > 0.01 {
+                if let Some(m) = proj.media.iter().find(|x| x.id == v.media_id) {
+                    self.audio.ensure_prepared(&m.id, &m.path, &self.repaint_ctx);
+                }
             }
         }
         for m in &proj.media {

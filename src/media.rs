@@ -1,9 +1,9 @@
 use crate::fonts::FontEngine;
-use crate::model::{clamp_f64, eval_keyframes, ExportProgress, MediaItem, Project, ProjectStore, VideoClip};
+use crate::model::{eval_keyframes, ExportProgress, MediaItem, Project, ProjectStore, VideoClip};
 use rodio::{OutputStream, OutputStreamHandle, Sink};
 use std::collections::HashMap;
 use std::fs::{self, File};
-use std::io::{BufReader, Read, Seek, SeekFrom, Write};
+use std::io::{Read, Seek, SeekFrom, Write};
 use std::path::{Path, PathBuf};
 use std::process::{Child, Command, Stdio};
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -518,6 +518,7 @@ impl AudioEngine {
                     .args([
                         "-loglevel", "error", "-y",
                         "-i", &sp,
+                        "-map_metadata", "-1",
                         "-vn", "-ac", "2", "-ar", "44100", "-sample_fmt", "s16",
                         wav_out.to_str().unwrap_or("out.wav"),
                     ])
@@ -540,39 +541,44 @@ impl AudioEngine {
 
     pub fn start_playback(&mut self, clip_id: &str, media_id: &str, src_t: f64, volume: f32) {
         self.stop();
+        if self.handle.is_none() {
+            if let Ok((s, h)) = OutputStream::try_default() {
+                self._stream = Some(s);
+                self.handle = Some(h);
+            }
+        }
         let Some(ref handle) = self.handle else { return; };
         let Some(wav_path) = self.wav_paths.lock().unwrap().get(media_id).cloned() else { return; };
 
-        if let Ok(mut f) = File::open(&wav_path) {
-            let mut header = [0u8; 44];
-            if f.read_exact(&mut header).is_ok() {
-                // Skip exact byte offset for 44100Hz * 2ch * 2bytes = 176400 bytes/sec
-                let byte_rate = 44100usize * 2 * 2;
-                let skip_bytes = ((src_t.max(0.0) * byte_rate as f64) as usize) & !3;
-                let total_len = f.metadata().map(|m| m.len() as usize).unwrap_or(44);
-                let data_start = 44 + skip_bytes;
-                if data_start < total_len {
-                    let rem = total_len - data_start;
-                    let mut pcm = vec![0u8; 44 + rem];
-                    pcm[..44].copy_from_slice(&header);
-                    // Patch RIFF size & data chunk size in WAV header
-                    let riff_sz = (36 + rem) as u32;
-                    let data_sz = rem as u32;
-                    pcm[4..8].copy_from_slice(&riff_sz.to_le_bytes());
-                    pcm[40..44].copy_from_slice(&data_sz.to_le_bytes());
-                    if f.seek(SeekFrom::Start(data_start as u64)).is_ok() && f.read_exact(&mut pcm[44..]).is_ok() {
-                        if let Ok(sink) = Sink::try_new(handle) {
-                            let cursor = std::io::Cursor::new(pcm);
-                            if let Ok(source) = rodio::Decoder::new_wav(BufReader::new(cursor)) {
-                                sink.set_volume(volume.clamp(0.0, 2.0));
-                                sink.append(source);
-                                self.sink = Some(sink);
-                                self.playing_clip_id = Some(clip_id.to_string());
-                            }
-                        }
-                    }
-                }
-            }
+        let Ok(mut f) = File::open(&wav_path) else { return; };
+        let Some((data_off, data_len)) = find_wav_data_chunk_file(&mut f) else { return; };
+        // 44100 Hz * 2 channels * 2 bytes (s16le) = 176400 bytes/sec, 4-byte frame aligned
+        let byte_rate = 44100usize * 2 * 2;
+        let skip_bytes = ((src_t.max(0.0) * byte_rate as f64) as usize) & !3;
+        if skip_bytes >= data_len {
+            return;
+        }
+        let rem = (data_len - skip_bytes) & !3;
+        if rem < 4 {
+            return;
+        }
+        let mut raw = vec![0u8; rem];
+        if f.seek(SeekFrom::Start((data_off + skip_bytes) as u64)).is_err()
+            || f.read_exact(&mut raw).is_err()
+        {
+            return;
+        }
+        let mut samples = Vec::with_capacity(rem / 2);
+        for ch in raw.chunks_exact(2) {
+            samples.push(i16::from_le_bytes([ch[0], ch[1]]));
+        }
+        if let Ok(sink) = Sink::try_new(handle) {
+            let source = rodio::buffer::SamplesBuffer::new(2, 44100, samples);
+            sink.set_volume(volume.clamp(0.0, 2.0));
+            sink.append(source);
+            sink.play();
+            self.sink = Some(sink);
+            self.playing_clip_id = Some(clip_id.to_string());
         }
     }
 
@@ -594,12 +600,65 @@ impl AudioEngine {
     }
 }
 
+/// Locate the PCM `data` chunk payload (offset, length) in a RIFF/WAVE file,
+/// skipping any FFmpeg `LIST`/`INFO`/`fact`/`JUNK` chunks before `data`.
+fn find_wav_data_chunk_file(f: &mut File) -> Option<(usize, usize)> {
+    let total_len = f.metadata().ok()?.len() as usize;
+    if total_len < 44 {
+        return None;
+    }
+    f.seek(SeekFrom::Start(0)).ok()?;
+    let mut riff = [0u8; 12];
+    f.read_exact(&mut riff).ok()?;
+    if &riff[0..4] != b"RIFF" || &riff[8..12] != b"WAVE" {
+        return None;
+    }
+    let mut pos = 12usize;
+    let mut hdr = [0u8; 8];
+    while pos + 8 <= total_len {
+        f.seek(SeekFrom::Start(pos as u64)).ok()?;
+        f.read_exact(&mut hdr).ok()?;
+        let sz = u32::from_le_bytes([hdr[4], hdr[5], hdr[6], hdr[7]]) as usize;
+        let payload = pos + 8;
+        if &hdr[0..4] == b"data" {
+            let avail = total_len.saturating_sub(payload);
+            let len = if sz == 0 || sz > avail { avail } else { sz };
+            return Some((payload, len));
+        }
+        // RIFF chunks are word-aligned (padded to even byte boundary)
+        let step = sz.saturating_add(sz & 1);
+        pos = payload.checked_add(step)?;
+    }
+    None
+}
+
+fn find_wav_data_chunk_bytes(bytes: &[u8]) -> Option<(usize, usize)> {
+    if bytes.len() < 44 || &bytes[0..4] != b"RIFF" || &bytes[8..12] != b"WAVE" {
+        return None;
+    }
+    let mut pos = 12usize;
+    while pos + 8 <= bytes.len() {
+        let sz = u32::from_le_bytes([bytes[pos + 4], bytes[pos + 5], bytes[pos + 6], bytes[pos + 7]]) as usize;
+        let payload = pos + 8;
+        if &bytes[pos..pos + 4] == b"data" {
+            let avail = bytes.len().saturating_sub(payload);
+            let len = if sz == 0 || sz > avail { avail } else { sz };
+            return Some((payload, len));
+        }
+        pos = payload.checked_add(sz.saturating_add(sz & 1))?;
+    }
+    None
+}
+
 fn compute_wav_peaks(wav_path: &Path, bars: usize) -> Vec<f32> {
     let Ok(bytes) = fs::read(wav_path) else { return vec![0.2; bars]; };
-    if bytes.len() <= 44 {
+    let Some((off, len)) = find_wav_data_chunk_bytes(&bytes) else {
+        return vec![0.2; bars];
+    };
+    if len < 4 {
         return vec![0.2; bars];
     }
-    let pcm = &bytes[44..];
+    let pcm = &bytes[off..off + len];
     let total_samples = pcm.len() / 2;
     let step = (total_samples / bars).max(1);
     let mut peaks = Vec::with_capacity(bars);
@@ -1112,4 +1171,62 @@ pub fn spawn_self_update(store: Arc<Mutex<ProjectStore>>, repaint_ctx: Arc<Mutex
             }
         }
     });
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use rodio::Source;
+
+    #[test]
+    fn parses_wav_data_chunk_after_ffmpeg_list_metadata() {
+        // Synthetic WAV matching FFmpeg's RIFF -> fmt -> LIST(INFO) -> data layout
+        let mut wav = Vec::new();
+        wav.extend_from_slice(b"RIFF");
+        wav.extend_from_slice(&0u32.to_le_bytes());
+        wav.extend_from_slice(b"WAVE");
+        wav.extend_from_slice(b"fmt ");
+        wav.extend_from_slice(&16u32.to_le_bytes());
+        wav.extend_from_slice(&[1, 0, 2, 0, 0x44, 0xAC, 0, 0, 0x10, 0xB1, 2, 0, 4, 0, 16, 0]);
+        // Odd-sized LIST chunk to test word-alignment padding too
+        let list_payload = b"INFOISFT\x05\0\0\0Lavf\0";
+        wav.extend_from_slice(b"LIST");
+        wav.extend_from_slice(&(list_payload.len() as u32).to_le_bytes());
+        wav.extend_from_slice(list_payload);
+        if list_payload.len() % 2 == 1 {
+            wav.push(0);
+        }
+        wav.extend_from_slice(b"data");
+        let pcm_samples: [i16; 4] = [1000, -1000, 2000, -2000];
+        wav.extend_from_slice(&((pcm_samples.len() * 2) as u32).to_le_bytes());
+        let expected_off = wav.len();
+        for s in pcm_samples {
+            wav.extend_from_slice(&s.to_le_bytes());
+        }
+        let riff_sz = (wav.len() - 8) as u32;
+        wav[4..8].copy_from_slice(&riff_sz.to_le_bytes());
+
+        let (off, len) = find_wav_data_chunk_bytes(&wav).expect("data chunk must be found after LIST");
+        assert_eq!(off, expected_off);
+        assert_eq!(len, 8);
+
+        // Also verify real cached FFmpeg WAV if present in workspace cache
+        let cached = PathBuf::from("cache").join("audio_m_song.wav");
+        if cached.exists() {
+            let mut f = File::open(&cached).unwrap();
+            let (doff, dlen) = find_wav_data_chunk_file(&mut f).expect("cached wav data chunk");
+            assert!(doff > 44, "FFmpeg cached wav had LIST chunk before data (off={})", doff);
+            assert!(dlen > 176_400, "cached wav should have >1s of PCM audio");
+            let skip = (5.0 * 176_400.0) as usize & !3;
+            let mut slice = vec![0u8; 4096];
+            f.seek(SeekFrom::Start((doff + skip) as u64)).unwrap();
+            f.read_exact(&mut slice).unwrap();
+            let samples: Vec<i16> = slice.chunks_exact(2).map(|c| i16::from_le_bytes([c[0], c[1]])).collect();
+            let max_amp = samples.iter().map(|s| s.unsigned_abs()).max().unwrap_or(0);
+            assert!(max_amp > 50, "PCM slice at t=5s should contain audible signal");
+            let buf = rodio::buffer::SamplesBuffer::new(2, 44100, samples);
+            assert_eq!(buf.channels(), 2);
+            assert_eq!(buf.sample_rate(), 44100);
+        }
+    }
 }
