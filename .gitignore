@@ -1,0 +1,5 @@
+/target/
+/cache/
+*.log
+*.base_tmp.mp4
+/VibeCut.exe

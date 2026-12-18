@@ -1,0 +1,1012 @@
+use crate::fonts::FontEngine;
+use crate::model::{clamp_f64, eval_keyframes, ExportProgress, MediaItem, Project, ProjectStore, VideoClip};
+use rodio::{OutputStream, OutputStreamHandle, Sink};
+use std::collections::HashMap;
+use std::fs::{self, File};
+use std::io::{BufReader, Read, Seek, SeekFrom, Write};
+use std::path::{Path, PathBuf};
+use std::process::{Child, Command, Stdio};
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::{Arc, Mutex};
+use std::thread;
+use std::time::{Duration, Instant};
+
+#[cfg(windows)]
+use std::os::windows::process::CommandExt;
+
+#[cfg(windows)]
+const CREATE_NO_WINDOW: u32 = 0x0800_0000;
+
+pub fn hidden_cmd(program: &str) -> Command {
+    let mut cmd = Command::new(program);
+    #[cfg(windows)]
+    cmd.creation_flags(CREATE_NO_WINDOW);
+    cmd
+}
+
+pub fn ffmpeg_bin() -> String {
+    if hidden_cmd("ffmpeg").arg("-version").stdout(Stdio::null()).stderr(Stdio::null()).status().is_ok() {
+        return "ffmpeg".into();
+    }
+    let fallback = r"C:\Users\ACER\AppData\Local\Microsoft\WinGet\Packages\Gyan.FFmpeg_Microsoft.Winget.Source_8wekyb3d8bbwe\ffmpeg-9.0.2-full_build\bin\ffmpeg.exe";
+    if Path::new(fallback).exists() { fallback.into() } else { "ffmpeg".into() }
+}
+
+pub fn ffprobe_bin() -> String {
+    if hidden_cmd("ffprobe").arg("-version").stdout(Stdio::null()).stderr(Stdio::null()).status().is_ok() {
+        return "ffprobe".into();
+    }
+    let fallback = r"C:\Users\ACER\AppData\Local\Microsoft\WinGet\Packages\Gyan.FFmpeg_Microsoft.Winget.Source_8wekyb3d8bbwe\ffmpeg-9.0.2-full_build\bin\ffprobe.exe";
+    if Path::new(fallback).exists() { fallback.into() } else { "ffprobe".into() }
+}
+
+pub fn adb_bin() -> PathBuf {
+    let user = std::env::var("USERPROFILE").unwrap_or_else(|_| r"C:\Users\ACER".into());
+    PathBuf::from(user).join(".local").join("platform-tools").join("adb.exe")
+}
+
+pub fn probe_media(path: &str) -> MediaItem {
+    let p = Path::new(path);
+    let name = p.file_name().and_then(|s| s.to_str()).unwrap_or("media").to_string();
+    let mut duration = 10.0_f64;
+    let mut width = 0u32;
+    let mut height = 0u32;
+    let mut has_video = false;
+
+    if let Ok(out) = hidden_cmd(&ffprobe_bin())
+        .args(["-v", "error", "-show_entries", "format=duration:stream=codec_type,width,height", "-of", "json", path])
+        .output()
+    {
+        if let Ok(val) = serde_json::from_slice::<serde_json::Value>(&out.stdout) {
+            if let Some(d) = val.pointer("/format/duration").and_then(|v| v.as_str()).and_then(|s| s.parse::<f64>().ok()) {
+                duration = (d * 100.0).round() / 100.0;
+            }
+            if let Some(streams) = val.get("streams").and_then(|s| s.as_array()) {
+                for st in streams {
+                    if st.get("codec_type").and_then(|v| v.as_str()) == Some("video") {
+                        has_video = true;
+                        width = st.get("width").and_then(|v| v.as_u64()).unwrap_or(0) as u32;
+                        height = st.get("height").and_then(|v| v.as_u64()).unwrap_or(0) as u32;
+                    }
+                }
+            }
+        }
+    }
+
+    let ext = p.extension().and_then(|s| s.to_str()).unwrap_or("").to_lowercase();
+    let kind = if matches!(ext.as_str(), "mp3" | "wav" | "m4a" | "aac" | "ogg" | "flac") || !has_video {
+        "audio".to_string()
+    } else {
+        "video".to_string()
+    };
+
+    MediaItem {
+        id: crate::model::uid("m"),
+        name,
+        kind,
+        path: path.to_string(),
+        duration,
+        width,
+        height,
+    }
+}
+
+#[derive(Clone)]
+pub struct DecodedFrame {
+    pub width: usize,
+    pub height: usize,
+    pub rgba: Vec<u8>,
+    pub media_id: String,
+    pub src_t: f64,
+    pub generation: u64,
+}
+
+#[derive(Clone, PartialEq)]
+struct DecodeRequest {
+    media_id: String,
+    path: String,
+    src_t: f64,
+    width: usize,
+    height: usize,
+    playing: bool,
+    speed: f64,
+    freeze: bool,
+    seek_nonce: u64,
+}
+
+pub struct VideoDecoder {
+    req: Arc<Mutex<Option<DecodeRequest>>>,
+    frame: Arc<Mutex<Option<DecodedFrame>>>,
+    stop_flag: Arc<AtomicBool>,
+    nonce: u64,
+    last_media: String,
+    last_t: f64,
+    last_playing: bool,
+}
+
+impl VideoDecoder {
+    pub fn new(repaint_ctx: Arc<Mutex<Option<egui::Context>>>) -> Self {
+        let req: Arc<Mutex<Option<DecodeRequest>>> = Arc::new(Mutex::new(None));
+        let frame: Arc<Mutex<Option<DecodedFrame>>> = Arc::new(Mutex::new(None));
+        let stop_flag = Arc::new(AtomicBool::new(false));
+
+        let req_bg = Arc::clone(&req);
+        let frame_bg = Arc::clone(&frame);
+        let stop_bg = Arc::clone(&stop_flag);
+        let ctx_bg = Arc::clone(&repaint_ctx);
+
+        thread::spawn(move || {
+            let ff = ffmpeg_bin();
+            let mut active_stream: Option<(DecodeRequest, Child, Instant, u64)> = None;
+            let mut last_served_nonce = 0u64;
+            let mut gen_counter = 1u64;
+
+            while !stop_bg.load(Ordering::Relaxed) {
+                let desired = req_bg.lock().unwrap().clone();
+                let Some(d) = desired else {
+                    if let Some((_, mut ch, _, _)) = active_stream.take() {
+                        let _ = ch.kill();
+                        let _ = ch.wait();
+                    }
+                    thread::sleep(Duration::from_millis(12));
+                    continue;
+                };
+
+                if d.playing && !d.freeze {
+                    let need_restart = match &active_stream {
+                        None => true,
+                        Some((cur, _, _, _)) => {
+                            cur.media_id != d.media_id
+                                || cur.width != d.width
+                                || cur.height != d.height
+                                || cur.seek_nonce != d.seek_nonce
+                        }
+                    };
+                    if need_restart {
+                        if let Some((_, mut ch, _, _)) = active_stream.take() {
+                            let _ = ch.kill();
+                            let _ = ch.wait();
+                        }
+                        let vf = format!(
+                            "scale={}:{}:force_original_aspect_ratio=increase,crop={}:{},fps=30",
+                            d.width, d.height, d.width, d.height
+                        );
+                        if let Ok(ch) = hidden_cmd(&ff)
+                            .args([
+                                "-loglevel", "error",
+                                "-ss", &format!("{:.3}", d.src_t.max(0.0)),
+                                "-i", &d.path,
+                                "-vf", &vf,
+                                "-f", "rawvideo",
+                                "-pix_fmt", "rgba",
+                                "pipe:1",
+                            ])
+                            .stdout(Stdio::piped())
+                            .stderr(Stdio::null())
+                            .spawn()
+                        {
+                            active_stream = Some((d.clone(), ch, Instant::now(), 0));
+                        }
+                    }
+
+                    if let Some((ref cur, ref mut ch, start_inst, ref mut fidx)) = active_stream {
+                        let target_time = Duration::from_secs_f64((*fidx as f64) / (30.0 * cur.speed.max(0.25)));
+                        let now_el = start_inst.elapsed();
+                        if target_time > now_el + Duration::from_millis(2) {
+                            let wait = (target_time - now_el).min(Duration::from_millis(15));
+                            thread::sleep(wait);
+                            continue;
+                        }
+                        let bytes_needed = cur.width * cur.height * 4;
+                        let mut buf = vec![0u8; bytes_needed];
+                        let ok = if let Some(ref mut out) = ch.stdout {
+                            out.read_exact(&mut buf).is_ok()
+                        } else {
+                            false
+                        };
+                        if ok {
+                            *fidx += 1;
+                            gen_counter += 1;
+                            *frame_bg.lock().unwrap() = Some(DecodedFrame {
+                                width: cur.width,
+                                height: cur.height,
+                                rgba: buf,
+                                media_id: cur.media_id.clone(),
+                                src_t: cur.src_t + (*fidx as f64) / 30.0,
+                                generation: gen_counter,
+                            });
+                            if let Some(ref ctx) = *ctx_bg.lock().unwrap() {
+                                ctx.request_repaint();
+                            }
+                        } else {
+                            // Stream ended
+                            let _ = ch.kill();
+                            let _ = ch.wait();
+                            active_stream = None;
+                            thread::sleep(Duration::from_millis(16));
+                        }
+                    }
+                } else {
+                    // Scrub / paused single-frame decode
+                    if let Some((_, mut ch, _, _)) = active_stream.take() {
+                        let _ = ch.kill();
+                        let _ = ch.wait();
+                    }
+                    if d.seek_nonce != last_served_nonce {
+                        last_served_nonce = d.seek_nonce;
+                        if let Some(rgba) = decode_single_frame_rgba(&ff, &d.path, d.src_t, d.width, d.height) {
+                            gen_counter += 1;
+                            *frame_bg.lock().unwrap() = Some(DecodedFrame {
+                                width: d.width,
+                                height: d.height,
+                                rgba,
+                                media_id: d.media_id.clone(),
+                                src_t: d.src_t,
+                                generation: gen_counter,
+                            });
+                            if let Some(ref ctx) = *ctx_bg.lock().unwrap() {
+                                ctx.request_repaint();
+                            }
+                        }
+                    } else {
+                        thread::sleep(Duration::from_millis(10));
+                    }
+                }
+            }
+            if let Some((_, mut ch, _, _)) = active_stream.take() {
+                let _ = ch.kill();
+                let _ = ch.wait();
+            }
+        });
+
+        Self {
+            req,
+            frame,
+            stop_flag,
+            nonce: 0,
+            last_media: String::new(),
+            last_t: -999.0,
+            last_playing: false,
+        }
+    }
+
+    pub fn request(&mut self, media_id: &str, path: &str, src_t: f64, width: usize, height: usize, playing: bool, speed: f64, freeze: bool) {
+        let jumped = self.last_media != media_id
+            || self.last_playing != playing
+            || (!playing && (self.last_t - src_t).abs() > 0.03)
+            || (playing && (self.last_t - src_t).abs() > 0.65);
+
+        if jumped {
+            self.nonce += 1;
+            self.last_media = media_id.to_string();
+            self.last_t = src_t;
+            self.last_playing = playing;
+            *self.req.lock().unwrap() = Some(DecodeRequest {
+                media_id: media_id.to_string(),
+                path: path.to_string(),
+                src_t: src_t.max(0.0),
+                width,
+                height,
+                playing,
+                speed,
+                freeze,
+                seek_nonce: self.nonce,
+            });
+        } else if playing {
+            self.last_t = src_t;
+        }
+    }
+
+    pub fn current_frame(&self) -> Option<DecodedFrame> {
+        self.frame.lock().unwrap().clone()
+    }
+}
+
+impl Drop for VideoDecoder {
+    fn drop(&mut self) {
+        self.stop_flag.store(true, Ordering::Relaxed);
+    }
+}
+
+pub fn decode_single_frame_rgba(ff: &str, path: &str, src_t: f64, width: usize, height: usize) -> Option<Vec<u8>> {
+    let vf = format!(
+        "scale={}:{}:force_original_aspect_ratio=increase,crop={}:{}",
+        width, height, width, height
+    );
+    let out = hidden_cmd(ff)
+        .args([
+            "-loglevel", "error",
+            "-ss", &format!("{:.3}", src_t.max(0.0)),
+            "-i", path,
+            "-frames:v", "1",
+            "-vf", &vf,
+            "-f", "rawvideo",
+            "-pix_fmt", "rgba",
+            "pipe:1",
+        ])
+        .output()
+        .ok()?;
+    let need = width * height * 4;
+    if out.stdout.len() >= need {
+        Some(out.stdout[..need].to_vec())
+    } else {
+        None
+    }
+}
+
+/// Apply fast native Rust video grading, flip, vignette, and transitions to RGBA frame in-place.
+pub fn apply_video_fx_rgba(rgba: &mut [u8], w: usize, h: usize, clip: &VideoClip, rel_t: f64) {
+    // Flip H / Flip V
+    if clip.flip_h {
+        for y in 0..h {
+            let row = y * w * 4;
+            for x in 0..(w / 2) {
+                let a = row + x * 4;
+                let b = row + (w - 1 - x) * 4;
+                for c in 0..4 { rgba.swap(a + c, b + c); }
+            }
+        }
+    }
+    if clip.flip_v {
+        for y in 0..(h / 2) {
+            let ra = y * w * 4;
+            let rb = (h - 1 - y) * w * 4;
+            for i in 0..(w * 4) { rgba.swap(ra + i, rb + i); }
+        }
+    }
+
+    let br = clip.brightness as f32;
+    let ct = clip.contrast as f32;
+    let sat = clip.saturation as f32;
+    let vig = clip.vignette as f32;
+    let fade_op = if clip.transition_in == "fade" && rel_t < 0.35 { (rel_t / 0.35) as f32 } else { 1.0 };
+    let flash_add = if clip.transition_in == "flash" && rel_t < 0.14 {
+        ((1.0 - rel_t / 0.14) * 0.28 * 255.0) as f32
+    } else {
+        0.0
+    };
+    let kf = eval_keyframes(&clip.keyframes, rel_t);
+    let op = (kf.opacity as f32 * fade_op).clamp(0.0, 1.0);
+
+    let need_color = br.abs() > 0.005 || (ct - 1.0).abs() > 0.005 || (sat - 1.0).abs() > 0.005
+        || vig > 0.02 || op < 0.995 || flash_add > 0.5;
+    if !need_color {
+        return;
+    }
+
+    let hw = (w as f32) * 0.5;
+    let hh = (h as f32) * 0.5;
+    let inv_r2 = 1.0 / (hw * hw + hh * hh).max(1.0);
+
+    for y in 0..h {
+        let dy = y as f32 - hh;
+        let dy2 = dy * dy;
+        let row = y * w * 4;
+        for x in 0..w {
+            let off = row + x * 4;
+            let mut r = rgba[off] as f32 / 255.0;
+            let mut g = rgba[off + 1] as f32 / 255.0;
+            let mut b = rgba[off + 2] as f32 / 255.0;
+
+            r = (r + br - 0.5) * ct + 0.5;
+            g = (g + br - 0.5) * ct + 0.5;
+            b = (b + br - 0.5) * ct + 0.5;
+
+            if (sat - 1.0).abs() > 0.005 {
+                let luma = 0.299 * r + 0.587 * g + 0.114 * b;
+                r = luma + (r - luma) * sat;
+                g = luma + (g - luma) * sat;
+                b = luma + (b - luma) * sat;
+            }
+
+            let mut mult = op;
+            if vig > 0.02 {
+                let dx = x as f32 - hw;
+                let d2 = (dx * dx + dy2) * inv_r2;
+                let v = (1.0 - d2 * vig * 0.72).clamp(0.15, 1.0);
+                mult *= v;
+            }
+
+            rgba[off] = ((r * mult * 255.0) + flash_add).clamp(0.0, 255.0) as u8;
+            rgba[off + 1] = ((g * mult * 255.0) + flash_add).clamp(0.0, 255.0) as u8;
+            rgba[off + 2] = ((b * mult * 255.0) + flash_add).clamp(0.0, 255.0) as u8;
+            rgba[off + 3] = 255;
+        }
+    }
+}
+
+/// Real Audio Playback + Real Waveform Peaks using cached PCM WAV + Rodio WASAPI
+pub struct AudioEngine {
+    cache_dir: PathBuf,
+    _stream: Option<OutputStream>,
+    handle: Option<OutputStreamHandle>,
+    sink: Option<Sink>,
+    wav_paths: Arc<Mutex<HashMap<String, PathBuf>>>,
+    peaks: Arc<Mutex<HashMap<String, Vec<f32>>>>,
+    loading: Arc<Mutex<HashMap<String, bool>>>,
+    playing_clip_id: Option<String>,
+}
+
+impl AudioEngine {
+    pub fn new(cache_dir: PathBuf) -> Self {
+        let _ = fs::create_dir_all(&cache_dir);
+        let (stream, handle) = match OutputStream::try_default() {
+            Ok((s, h)) => (Some(s), Some(h)),
+            Err(_) => (None, None),
+        };
+        Self {
+            cache_dir,
+            _stream: stream,
+            handle,
+            sink: None,
+            wav_paths: Arc::new(Mutex::new(HashMap::new())),
+            peaks: Arc::new(Mutex::new(HashMap::new())),
+            loading: Arc::new(Mutex::new(HashMap::new())),
+            playing_clip_id: None,
+        }
+    }
+
+    pub fn ensure_prepared(&self, media_id: &str, src_path: &str, repaint_ctx: &Arc<Mutex<Option<egui::Context>>>) {
+        if self.wav_paths.lock().unwrap().contains_key(media_id) {
+            return;
+        }
+        {
+            let mut ld = self.loading.lock().unwrap();
+            if ld.contains_key(media_id) {
+                return;
+            }
+            ld.insert(media_id.to_string(), true);
+        }
+
+        let mid = media_id.to_string();
+        let sp = src_path.to_string();
+        let wav_out = self.cache_dir.join(format!("audio_{}.wav", mid));
+        let wav_map = Arc::clone(&self.wav_paths);
+        let peaks_map = Arc::clone(&self.peaks);
+        let ctx_bg = Arc::clone(repaint_ctx);
+
+        thread::spawn(move || {
+            if !wav_out.exists() {
+                let _ = hidden_cmd(&ffmpeg_bin())
+                    .args([
+                        "-loglevel", "error", "-y",
+                        "-i", &sp,
+                        "-vn", "-ac", "2", "-ar", "44100", "-sample_fmt", "s16",
+                        wav_out.to_str().unwrap_or("out.wav"),
+                    ])
+                    .output();
+            }
+            if wav_out.exists() {
+                let pks = compute_wav_peaks(&wav_out, 180);
+                peaks_map.lock().unwrap().insert(mid.clone(), pks);
+                wav_map.lock().unwrap().insert(mid, wav_out);
+                if let Some(ref c) = *ctx_bg.lock().unwrap() {
+                    c.request_repaint();
+                }
+            }
+        });
+    }
+
+    pub fn get_peaks(&self, media_id: &str) -> Option<Vec<f32>> {
+        self.peaks.lock().unwrap().get(media_id).cloned()
+    }
+
+    pub fn start_playback(&mut self, clip_id: &str, media_id: &str, src_t: f64, volume: f32) {
+        self.stop();
+        let Some(ref handle) = self.handle else { return; };
+        let Some(wav_path) = self.wav_paths.lock().unwrap().get(media_id).cloned() else { return; };
+
+        if let Ok(mut f) = File::open(&wav_path) {
+            let mut header = [0u8; 44];
+            if f.read_exact(&mut header).is_ok() {
+                // Skip exact byte offset for 44100Hz * 2ch * 2bytes = 176400 bytes/sec
+                let byte_rate = 44100usize * 2 * 2;
+                let skip_bytes = ((src_t.max(0.0) * byte_rate as f64) as usize) & !3;
+                let total_len = f.metadata().map(|m| m.len() as usize).unwrap_or(44);
+                let data_start = 44 + skip_bytes;
+                if data_start < total_len {
+                    let rem = total_len - data_start;
+                    let mut pcm = vec![0u8; 44 + rem];
+                    pcm[..44].copy_from_slice(&header);
+                    // Patch RIFF size & data chunk size in WAV header
+                    let riff_sz = (36 + rem) as u32;
+                    let data_sz = rem as u32;
+                    pcm[4..8].copy_from_slice(&riff_sz.to_le_bytes());
+                    pcm[40..44].copy_from_slice(&data_sz.to_le_bytes());
+                    if f.seek(SeekFrom::Start(data_start as u64)).is_ok() && f.read_exact(&mut pcm[44..]).is_ok() {
+                        if let Ok(sink) = Sink::try_new(handle) {
+                            let cursor = std::io::Cursor::new(pcm);
+                            if let Ok(source) = rodio::Decoder::new_wav(BufReader::new(cursor)) {
+                                sink.set_volume(volume.clamp(0.0, 2.0));
+                                sink.append(source);
+                                self.sink = Some(sink);
+                                self.playing_clip_id = Some(clip_id.to_string());
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    pub fn update_volume(&self, volume: f32) {
+        if let Some(ref s) = self.sink {
+            s.set_volume(volume.clamp(0.0, 2.0));
+        }
+    }
+
+    pub fn current_clip_id(&self) -> Option<&str> {
+        self.playing_clip_id.as_deref()
+    }
+
+    pub fn stop(&mut self) {
+        if let Some(s) = self.sink.take() {
+            s.stop();
+        }
+        self.playing_clip_id = None;
+    }
+}
+
+fn compute_wav_peaks(wav_path: &Path, bars: usize) -> Vec<f32> {
+    let Ok(bytes) = fs::read(wav_path) else { return vec![0.2; bars]; };
+    if bytes.len() <= 44 {
+        return vec![0.2; bars];
+    }
+    let pcm = &bytes[44..];
+    let total_samples = pcm.len() / 2;
+    let step = (total_samples / bars).max(1);
+    let mut peaks = Vec::with_capacity(bars);
+    let mut mx = 1e-4_f32;
+    for b in 0..bars {
+        let start = b * step;
+        let end = ((b + 1) * step).min(total_samples);
+        let mut p = 0.0_f32;
+        let stride = ((end - start) / 400).max(1);
+        let mut i = start;
+        while i < end {
+            let s = i16::from_le_bytes([pcm[i * 2], pcm[i * 2 + 1]]) as f32 / 32768.0;
+            p = p.max(s.abs());
+            i += stride;
+        }
+        mx = mx.max(p);
+        peaks.push(p);
+    }
+    for v in &mut peaks {
+        *v = ((*v / mx).powf(0.75)).clamp(0.12, 0.98);
+    }
+    peaks
+}
+
+/// Render a single full-composite preview PNG (video + FX + kinetic lyrics) natively in Rust!
+pub fn render_preview_frame_png(project: &Project, fonts: &mut FontEngine, time: f64, out_png: &Path) -> Result<(), String> {
+    let w = project.settings.width as usize;
+    let h = project.settings.height as usize;
+    let mut rgba = vec![0u8; w * h * 4];
+    for px in rgba.chunks_exact_mut(4) { px[3] = 255; }
+
+    let ff = ffmpeg_bin();
+    let mut vids: Vec<&VideoClip> = project
+        .video_track
+        .iter()
+        .filter(|c| time >= c.start && time < c.start + c.duration)
+        .collect();
+    vids.sort_by_key(|c| c.layer);
+
+    for v in vids {
+        if let Some(m) = project.media.iter().find(|m| m.id == v.media_id) {
+            let rel_t = time - v.start;
+            let src_t = v.in_point + if v.freeze { 0.0 } else { rel_t * v.speed };
+            if let Some(mut frame) = decode_single_frame_rgba(&ff, &m.path, src_t, w, h) {
+                apply_video_fx_rgba(&mut frame, w, h, v, rel_t);
+                rgba = frame;
+            }
+        }
+    }
+
+    fonts.render_lyrics_onto(&project.lyrics_track, time, w, h, &mut rgba, None);
+
+    let file = File::create(out_png).map_err(|e| e.to_string())?;
+    let mut encoder = png::Encoder::new(file, w as u32, h as u32);
+    encoder.set_color(png::ColorType::Rgba);
+    encoder.set_depth(png::BitDepth::Eight);
+    let mut writer = encoder.write_header().map_err(|e| e.to_string())?;
+    writer.write_image_data(&rgba).map_err(|e| e.to_string())?;
+    Ok(())
+}
+
+/// Native Rust + FFmpeg MP4 Export (720p / 1080p / 4K, 30 / 60fps, H.264 / HEVC)
+pub fn spawn_export_job(
+    store: Arc<Mutex<ProjectStore>>,
+    builtin_fonts_dir: PathBuf,
+    svn_fonts_dir: PathBuf,
+    output_name: String,
+    quality: String,
+    fps: u32,
+    codec: String,
+    repaint_ctx: Arc<Mutex<Option<egui::Context>>>,
+) -> Result<PathBuf, String> {
+    let (mut proj, exports_dir) = {
+        let mut st = store.lock().unwrap();
+        if st.export_state.running {
+            return Err("Đang xuất video rồi, vui lòng đợi xong".into());
+        }
+        st.export_state = ExportProgress {
+            running: true,
+            progress: 0,
+            total: 100,
+            status: "Đang chuẩn bị FFmpeg + Rust Renderer...".into(),
+            last_output: None,
+            error: None,
+        };
+        (st.project.clone(), st.exports_dir.clone())
+    };
+
+    let q_scale: u32 = match quality.as_str() {
+        "4k" => 2160,
+        "1080p" => 1080,
+        _ => 720,
+    };
+    let aspect = proj.settings.width as f64 / (proj.settings.height.max(1) as f64);
+    if aspect >= 1.0 {
+        proj.settings.height = q_scale;
+        proj.settings.width = (((q_scale as f64 * aspect) / 2.0).round() as u32) * 2;
+    } else {
+        proj.settings.width = q_scale;
+        proj.settings.height = (((q_scale as f64 / aspect) / 2.0).round() as u32) * 2;
+    }
+    proj.settings.fps = fps;
+
+    let safe_name: String = output_name
+        .chars()
+        .map(|c| if c.is_ascii_alphanumeric() || c == '_' || c == '-' { c } else { '_' })
+        .collect();
+    let ts = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map(|d| d.as_secs())
+        .unwrap_or(0);
+    let out_path = exports_dir.join(format!(
+        "{}_{}.mp4",
+        if safe_name.is_empty() { "VibeCut" } else { &safe_name },
+        ts
+    ));
+    let out_ret = out_path.clone();
+
+    thread::spawn(move || {
+        let res = run_native_export(&proj, &builtin_fonts_dir, &svn_fonts_dir, &out_path, &codec, &store, &repaint_ctx);
+        let mut st = store.lock().unwrap();
+        match res {
+            Ok(()) => {
+                st.export_state = ExportProgress {
+                    running: false,
+                    progress: st.export_state.total,
+                    total: st.export_state.total,
+                    status: "Hoàn tất!".into(),
+                    last_output: Some(out_path.to_string_lossy().to_string()),
+                    error: None,
+                };
+                st.set_toast(format!("Đã xuất xong: {}", out_path.file_name().and_then(|s| s.to_str()).unwrap_or("video.mp4")), false);
+            }
+            Err(e) => {
+                st.export_state = ExportProgress {
+                    running: false,
+                    progress: 0,
+                    total: 1,
+                    status: "Lỗi xuất".into(),
+                    last_output: None,
+                    error: Some(e.clone()),
+                };
+                st.set_toast(format!("Lỗi xuất MP4: {}", e), false);
+            }
+        }
+        if let Some(ref ctx) = *repaint_ctx.lock().unwrap() {
+            ctx.request_repaint();
+        }
+    });
+
+    Ok(out_ret)
+}
+
+fn run_native_export(
+    proj: &Project,
+    builtin_fonts_dir: &Path,
+    svn_fonts_dir: &Path,
+    out_path: &Path,
+    codec: &str,
+    store: &Arc<Mutex<ProjectStore>>,
+    repaint_ctx: &Arc<Mutex<Option<egui::Context>>>,
+) -> Result<(), String> {
+    let ff = ffmpeg_bin();
+    let w = proj.settings.width as usize;
+    let h = proj.settings.height as usize;
+    let fps = proj.settings.fps.max(24);
+    let mut total_dur = 2.0_f64;
+    for c in &proj.video_track { total_dur = total_dur.max(c.start + c.duration); }
+    for c in &proj.audio_track { total_dur = total_dur.max(c.start + c.duration); }
+    for c in &proj.lyrics_track { total_dur = total_dur.max(c.start + c.duration); }
+    let total_frames = (total_dur * fps as f64).ceil() as u32;
+
+    {
+        let mut st = store.lock().unwrap();
+        st.export_state.total = total_frames;
+        st.export_state.status = format!("Đang dựng nền Video & Audio ({}x{} {}fps)...", w, h, fps);
+    }
+
+    // Step 1: Build base video + audio via FFmpeg (supports reverse, blur, rgbGlitch, freeze, audioFx!)
+    let tmp_base = out_path.with_extension("base_tmp.mp4");
+    build_base_mp4(&ff, proj, w, h, fps, total_dur, &tmp_base)?;
+
+    // Step 2: Pipe base rawvideo -> Rust native lyric compositor -> FFmpeg final encode!
+    let mut decoder = hidden_cmd(&ff)
+        .args(["-loglevel", "error", "-i", tmp_base.to_str().unwrap(), "-f", "rawvideo", "-pix_fmt", "rgba", "pipe:1"])
+        .stdout(Stdio::piped())
+        .stderr(Stdio::null())
+        .spawn()
+        .map_err(|e| format!("Không mở được FFmpeg decoder: {}", e))?;
+
+    let vcodec = if codec == "hevc" { "libx265" } else { "libx264" };
+    let mut enc_args: Vec<String> = vec![
+        "-loglevel".into(), "error".into(), "-y".into(),
+        "-f".into(), "rawvideo".into(), "-pix_fmt".into(), "rgba".into(),
+        "-s".into(), format!("{}x{}", w, h),
+        "-r".into(), fps.to_string(),
+        "-i".into(), "pipe:0".into(),
+        "-i".into(), tmp_base.to_string_lossy().to_string(),
+        "-map".into(), "0:v:0".into(),
+        "-map".into(), "1:a:0?".into(),
+        "-c:v".into(), vcodec.into(),
+        "-preset".into(), "fast".into(),
+        "-crf".into(), if codec == "hevc" { "22" } else { "18" }.into(),
+        "-pix_fmt".into(), "yuv420p".into(),
+        "-c:a".into(), "aac".into(), "-b:a".into(), "192k".into(),
+        "-movflags".into(), "+faststart".into(),
+        "-shortest".into(),
+    ];
+    if codec == "hevc" {
+        enc_args.extend(["-tag:v".into(), "hvc1".into()]);
+    }
+    enc_args.push(out_path.to_string_lossy().to_string());
+
+    let mut encoder = hidden_cmd(&ff)
+        .args(&enc_args)
+        .stdin(Stdio::piped())
+        .stdout(Stdio::null())
+        .stderr(Stdio::null())
+        .spawn()
+        .map_err(|e| format!("Không mở được FFmpeg encoder: {}", e))?;
+
+    let mut dec_out = decoder.stdout.take().unwrap();
+    let mut enc_in = encoder.stdin.take().unwrap();
+    let mut fonts = FontEngine::new(builtin_fonts_dir, svn_fonts_dir);
+    let mut frame_buf = vec![0u8; w * h * 4];
+
+    for f in 0..total_frames {
+        if dec_out.read_exact(&mut frame_buf).is_err() {
+            break;
+        }
+        let t = f as f64 / fps as f64;
+        fonts.render_lyrics_onto(&proj.lyrics_track, t, w, h, &mut frame_buf, None);
+        if enc_in.write_all(&frame_buf).is_err() {
+            break;
+        }
+        if f % 8 == 0 || f + 1 == total_frames {
+            let mut st = store.lock().unwrap();
+            st.export_state.progress = f + 1;
+            st.export_state.status = format!("Đang xuất khung {}/{}", f + 1, total_frames);
+            if let Some(ref c) = *repaint_ctx.lock().unwrap() {
+                c.request_repaint();
+            }
+        }
+    }
+
+    drop(enc_in);
+    let _ = decoder.wait();
+    let status = encoder.wait().map_err(|e| e.to_string())?;
+    let _ = fs::remove_file(&tmp_base);
+    if !status.success() {
+        return Err("FFmpeg encode thất bại".into());
+    }
+    Ok(())
+}
+
+fn build_base_mp4(ff: &str, proj: &Project, w: usize, h: usize, fps: u32, total_dur: f64, out_base: &Path) -> Result<(), String> {
+    let mut args: Vec<String> = vec![
+        "-loglevel".into(), "error".into(), "-y".into(),
+        "-f".into(), "lavfi".into(), "-i".into(), format!("color=c=black:s={}x{}:r={}:d={:.3}", w, h, fps, total_dur),
+    ];
+    let mut filters: Vec<String> = Vec::new();
+    let mut cur_v = "[0:v]".to_string();
+    let mut in_idx = 1usize;
+
+    let mut vids = proj.video_track.clone();
+    vids.sort_by(|a, b| a.layer.cmp(&b.layer).then(a.start.partial_cmp(&b.start).unwrap_or(std::cmp::Ordering::Equal)));
+
+    for (vi, c) in vids.iter().enumerate() {
+        let Some(m) = proj.media.iter().find(|m| m.id == c.media_id) else { continue; };
+        args.extend(["-i".into(), m.path.clone()]);
+        let src = format!("[{}:v]", in_idx);
+        in_idx += 1;
+
+        let speed = c.speed.max(0.25);
+        let src_dur = (c.duration * speed).max(0.1);
+        let mut chain = if c.freeze {
+            format!(
+                "{}trim=start={:.3}:duration=0.05,setpts=PTS-STARTPTS,tpad=stop_mode=clone:stop_duration={:.3}",
+                src, c.in_point, c.duration
+            )
+        } else {
+            format!(
+                "{}trim=start={:.3}:duration={:.3},setpts=(PTS-STARTPTS)/{:.4}",
+                src, c.in_point, src_dur, speed
+            )
+        };
+        if c.reverse && !c.freeze {
+            chain.push_str(",reverse");
+        }
+        chain.push_str(&format!(
+            ",scale={}:{}:force_original_aspect_ratio=increase,crop={}:{},fps={}",
+            w, h, w, h, fps
+        ));
+        if c.flip_h { chain.push_str(",hflip"); }
+        if c.flip_v { chain.push_str(",vflip"); }
+        chain.push_str(&format!(
+            ",eq=brightness={:.3}:contrast={:.3}:saturation={:.3}",
+            c.brightness, c.contrast, c.saturation
+        ));
+        if c.blur > 0.2 {
+            let br = (c.blur.round() as i32).clamp(1, 20);
+            chain.push_str(&format!(",boxblur={}:1", br));
+        }
+        if c.rgb_glitch > 0.5 {
+            let rg = (c.rgb_glitch.round() as i32).clamp(1, 24);
+            chain.push_str(&format!(",rgbashift=rh={}:bh=-{}", rg, rg));
+        }
+        if c.vignette > 0.05 {
+            chain.push_str(&format!(",vignette=PI/{:.2}", 3.5 / c.vignette.max(0.2)));
+        }
+        chain.push_str(&format!(",setpts=PTS+{:.3}/TB[v{}]", c.start, vi));
+        filters.push(chain);
+
+        let next_v = format!("[ov{}]", vi);
+        let end_t = c.start + c.duration;
+        if c.layer > 0 && matches!(c.blend_mode.as_str(), "screen" | "multiply" | "overlay" | "addition") {
+            filters.push(format!(
+                "{}[v{}]blend=all_mode={}:enable='between(t,{:.3},{:.3})'{}",
+                cur_v, vi, c.blend_mode, c.start, end_t, next_v
+            ));
+        } else {
+            filters.push(format!(
+                "{}[v{}]overlay=eof_action=pass:enable='between(t,{:.3},{:.3})'{}",
+                cur_v, vi, c.start, end_t, next_v
+            ));
+        }
+        cur_v = next_v;
+    }
+
+    // Audio tracks with Audio FX
+    let mut a_labels: Vec<String> = Vec::new();
+    for (ai, a) in proj.audio_track.iter().enumerate() {
+        let Some(m) = proj.media.iter().find(|m| m.id == a.media_id) else { continue; };
+        args.extend(["-i".into(), m.path.clone()]);
+        let src = format!("[{}:a]", in_idx);
+        in_idx += 1;
+
+        let mut chain = format!(
+            "{}atrim=start={:.3}:duration={:.3},asetpts=PTS-STARTPTS,volume={:.3}",
+            src, a.in_point, a.duration, a.volume
+        );
+        match a.audio_fx.as_str() {
+            "bass_boost" => chain.push_str(",bass=g=8:f=90:w=0.6"),
+            "slowed_reverb" => chain.push_str(",aecho=0.8:0.88:60:0.45"),
+            "telephone" => chain.push_str(",highpass=f=400,lowpass=f=2800"),
+            "denoise" => chain.push_str(",highpass=f=90,lowpass=f=12000"),
+            "chipmunk" => chain.push_str(",asetrate=44100*1.32,aresample=44100"),
+            _ => {}
+        }
+        if a.fade_in > 0.01 {
+            chain.push_str(&format!(",afade=t=in:st=0:d={:.3}", a.fade_in));
+        }
+        if a.fade_out > 0.01 {
+            chain.push_str(&format!(",afade=t=out:st={:.3}:d={:.3}", (a.duration - a.fade_out).max(0.0), a.fade_out));
+        }
+        let delay_ms = (a.start * 1000.0).round() as u64;
+        chain.push_str(&format!(",adelay={}|{}[a{}]", delay_ms, delay_ms, ai));
+        filters.push(chain);
+        a_labels.push(format!("[a{}]", ai));
+    }
+
+    if !a_labels.is_empty() {
+        if a_labels.len() == 1 {
+            filters.push(format!("{}anull[aout]", a_labels[0]));
+        } else {
+            filters.push(format!("{}amix=inputs={}:normalize=0[aout]", a_labels.join(""), a_labels.len()));
+        }
+    }
+
+    if !filters.is_empty() {
+        args.extend(["-filter_complex".into(), filters.join(";")]);
+    }
+    args.extend(["-map".into(), cur_v]);
+    if !a_labels.is_empty() {
+        args.extend(["-map".into(), "[aout]".into(), "-c:a".into(), "aac".into(), "-b:a".into(), "192k".into()]);
+    }
+    args.extend([
+        "-t".into(), format!("{:.3}", total_dur),
+        "-c:v".into(), "libx264".into(), "-preset".into(), "ultrafast".into(), "-crf".into(), "14".into(),
+        out_base.to_string_lossy().to_string(),
+    ]);
+
+    let out = hidden_cmd(ff).args(&args).output().map_err(|e| e.to_string())?;
+    if !out.status.success() {
+        return Err(String::from_utf8_lossy(&out.stderr).chars().take(400).collect());
+    }
+    Ok(())
+}
+
+#[derive(Debug, Clone)]
+pub struct PhoneVideo {
+    pub name: String,
+    pub remote_path: String,
+    pub duration_sec: f64,
+    pub size_mb: f64,
+}
+
+pub fn adb_list_phone_videos(limit: usize) -> Result<Vec<PhoneVideo>, String> {
+    let adb = adb_bin();
+    if !adb.exists() {
+        return Err("Chưa có ADB tại ~/.local/platform-tools/adb.exe".into());
+    }
+    let q = format!(
+        "content query --uri content://media/external/video/media --projection _id:_display_name:relative_path:duration:_size --sort '_id DESC' | head -n {}",
+        limit.min(30)
+    );
+    let out = hidden_cmd(adb.to_str().unwrap())
+        .args(["shell", &q])
+        .output()
+        .map_err(|e| e.to_string())?;
+    let stdout = String::from_utf8_lossy(&out.stdout);
+    let mut rows = Vec::new();
+    for line in stdout.lines() {
+        let get_field = |key: &str| -> Option<String> {
+            let needle = format!("{}=", key);
+            let pos = line.find(&needle)?;
+            let rest = &line[pos + needle.len()..];
+            let end = rest.find(',').unwrap_or(rest.len());
+            Some(rest[..end].trim().to_string())
+        };
+        if let (Some(name), Some(rel)) = (get_field("_display_name"), get_field("relative_path")) {
+            let dur = get_field("duration").and_then(|s| s.parse::<f64>().ok()).unwrap_or(0.0) / 1000.0;
+            let sz = get_field("_size").and_then(|s| s.parse::<f64>().ok()).unwrap_or(0.0) / (1024.0 * 1024.0);
+            rows.push(PhoneVideo {
+                remote_path: format!("/sdcard/{}{}", rel, name),
+                name,
+                duration_sec: (dur * 10.0).round() / 10.0,
+                size_mb: (sz * 100.0).round() / 100.0,
+            });
+        }
+    }
+    Ok(rows)
+}
+
+pub fn adb_pull_phone_video(remote_path: &str, uploads_dir: &Path) -> Result<MediaItem, String> {
+    let adb = adb_bin();
+    if !adb.exists() {
+        return Err("Chưa có ADB".into());
+    }
+    let _ = fs::create_dir_all(uploads_dir);
+    let fname = Path::new(remote_path)
+        .file_name()
+        .and_then(|s| s.to_str())
+        .unwrap_or("phone_clip.mp4")
+        .chars()
+        .map(|c| if c.is_ascii_alphanumeric() || matches!(c, '.' | '_' | '-') { c } else { '_' })
+        .collect::<String>();
+    let local = uploads_dir.join(&fname);
+    let out = hidden_cmd(adb.to_str().unwrap())
+        .args(["pull", remote_path, local.to_str().unwrap()])
+        .output()
+        .map_err(|e| e.to_string())?;
+    if !out.status.success() {
+        return Err(String::from_utf8_lossy(&out.stderr).to_string());
+    }
+    Ok(probe_media(local.to_str().unwrap()))
+}
