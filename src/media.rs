@@ -1264,6 +1264,7 @@ fn find_wav_data_chunk_bytes(bytes: &[u8]) -> Option<(usize, usize)> {
 }
 
 static WEB_PROXY_CACHE: OnceLock<Mutex<HashMap<String, PathBuf>>> = OnceLock::new();
+static WEB_PROXY_BUILD_LOCK: OnceLock<Mutex<()>> = OnceLock::new();
 
 fn probe_video_codec(path: &str) -> String {
     let fp = ffprobe_bin();
@@ -1293,6 +1294,13 @@ pub fn ensure_web_preview_mp4(cache_dir: &Path, media_id: &str, media_path: &str
             return hit;
         }
     }
+    // Serialize proxy transcode so pre-warmer & concurrent <video> requests never race on the same temp file
+    let _build_guard = WEB_PROXY_BUILD_LOCK.get_or_init(|| Mutex::new(())).lock().unwrap_or_else(|e| e.into_inner());
+    if let Some(hit) = cache.lock().unwrap_or_else(|e| e.into_inner()).get(media_id).cloned() {
+        if hit.exists() {
+            return hit;
+        }
+    }
     let ext = orig.extension().and_then(|s| s.to_str()).unwrap_or("").to_lowercase();
     let codec = probe_video_codec(media_path);
     if ext == "mp4" && codec == "h264" {
@@ -1304,7 +1312,7 @@ pub fn ensure_web_preview_mp4(cache_dir: &Path, media_id: &str, media_path: &str
     let safe: String = media_id.chars().map(|c| if c.is_ascii_alphanumeric() || c == '_' || c == '-' { c } else { '_' }).collect();
     let proxy = cache_dir.join(format!("proxy_{}.mp4", safe));
     if !proxy.exists() || fs::metadata(&proxy).map(|m| m.len()).unwrap_or(0) < 1024 {
-        let tmp = cache_dir.join(format!("proxy_{}.tmp.mp4", safe));
+        let tmp = cache_dir.join(format!("proxy_{}_{}.tmp.mp4", safe, crate::model::uid("t")));
         let ff = ffmpeg_bin();
         let ok = hidden_cmd(&ff)
             .args([
@@ -1323,7 +1331,10 @@ pub fn ensure_web_preview_mp4(cache_dir: &Path, media_id: &str, media_path: &str
             .map(|s| s.success())
             .unwrap_or(false);
         if ok && tmp.exists() {
-            let _ = fs::rename(&tmp, &proxy);
+            if fs::rename(&tmp, &proxy).is_err() {
+                let _ = fs::copy(&tmp, &proxy);
+                let _ = fs::remove_file(&tmp);
+            }
         } else {
             let _ = fs::remove_file(&tmp);
         }

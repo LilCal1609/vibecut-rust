@@ -36,23 +36,14 @@ pub fn record_window_closed() {
     CLOSED_AT_MS.store(now_ms(), Ordering::Relaxed);
 }
 
-/// Returns true once the hybrid app window has cleanly closed (and stayed closed for >=2s, not an F5 reload)
-/// OR if no heartbeat has been seen for 18s after a client previously connected.
-pub fn should_exit_window_closed(started_ms: u64) -> bool {
+/// Returns true ONLY once the hybrid app window explicitly fires `/api/window-closed`
+/// and no fresh `/api/ping` (e.g. from F5 reload) arrives within 3.5s.
+/// Does NOT exit on background tab timer throttling so minimizing VibeCut never kills the server!
+pub fn should_exit_window_closed(_started_ms: u64) -> bool {
     let now = now_ms();
     let closed = CLOSED_AT_MS.load(Ordering::Relaxed);
     let ping = LAST_PING_MS.load(Ordering::Relaxed);
-    if closed > 0 && closed >= ping && now.saturating_sub(closed) >= 2200 {
-        return true;
-    }
-    if ping > 0 && now.saturating_sub(ping) >= 18_000 {
-        return true;
-    }
-    // If browser never connected within 35s of startup, stop cleanly
-    if ping == 0 && now.saturating_sub(started_ms) >= 35_000 {
-        return true;
-    }
-    false
+    closed > 0 && closed >= ping && now.saturating_sub(closed) >= 3500
 }
 
 const WEB_HTML: &str = include_str!("../ui_web/index.html");
