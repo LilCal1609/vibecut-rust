@@ -39,6 +39,7 @@ pub fn record_window_closed() {
 /// Returns true ONLY once the hybrid app window explicitly fires `/api/window-closed`
 /// and no fresh `/api/ping` (e.g. from F5 reload) arrives within 3.5s.
 /// Does NOT exit on background tab timer throttling so minimizing VibeCut never kills the server!
+#[allow(dead_code)]
 pub fn should_exit_window_closed(_started_ms: u64) -> bool {
     let now = now_ms();
     let closed = CLOSED_AT_MS.load(Ordering::Relaxed);

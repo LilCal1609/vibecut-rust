@@ -1,14 +1,17 @@
 use crate::fonts::{FontEngine, TEXT_EFFECTS};
 use crate::media::{
-    adb_list_phone_videos, adb_pull_phone_video, apply_video_fx_rgba, hidden_cmd,
-    list_available_drives, probe_media, spawn_export_job, spawn_self_update, video_filter_label,
-    video_source_time, AudioEngine, PhoneVideo, ThumbnailCache, VideoDecoder, VIDEO_FILTERS,
+    adb_list_phone_videos, adb_pull_phone_video, apply_camera_layer_rgba, apply_video_fx_rgba,
+    hidden_cmd, list_available_drives, probe_media, self_update_status, spawn_export_job,
+    spawn_self_update, video_filter_label, video_source_time, AudioEngine, PhoneVideo,
+    ThumbnailCache, VideoDecoder, VIDEO_FILTERS,
 };
 use crate::model::{
-    aspect_dims, clamp_f64, default_token, eval_keyframes, export_srt, make_simple_cue,
-    parse_hex_color, parse_srt_or_lrc, preview_dims, to_hex_color, uid, AudioClip, Keyframe,
-    LyricCue, Project, ProjectSettings, ProjectStore, Selection, TrackKind, VideoClip,
+    aspect_dims, clamp_f64, default_token, eval_camera, eval_keyframes, export_srt,
+    make_simple_cue, parse_hex_color, parse_srt_or_lrc, preview_dims, to_hex_color, uid,
+    AudioClip, Keyframe, LyricCue, Project, ProjectSettings, ProjectStore, Selection, TrackKind,
+    VideoClip,
 };
+use crate::ui_alight;
 use egui::{
     Align2, Color32, ColorImage, FontId, Pos2, Rect, Response, RichText, Rounding, Sense, Stroke,
     TextureHandle, TextureOptions, Ui, Vec2,
@@ -261,6 +264,20 @@ enum DragMode {
         cur_y: f64,
         moved: bool,
     },
+    CameraPan {
+        start_x: f64,
+        start_y: f64,
+        start_z: f64,
+        start_rot: f64,
+        start_mouse: Pos2,
+        moved: bool,
+    },
+    CameraKeyframe {
+        kf_idx: usize,
+        orig_time: f64,
+        start_x: f32,
+        moved: bool,
+    },
     Scrub,
 }
 
@@ -373,6 +390,16 @@ pub struct VibeCutApp {
     show_new_modal: bool,
     new_proj_name: String,
     new_proj_aspect: String,
+
+    // Dual-Mode Studio (CapCut Pro vs Alight Motion Camera 2.5D)
+    editor_mode_alight: bool,
+    show_mode_modal: bool,
+    alight_left_show_capcut: bool,
+    alight_insp_clip: bool,
+    cam_auto_kf: bool,
+    cam_step: f64,
+    selected_cam_kf: Option<usize>,
+    dragging_bz: Option<u8>,
 }
 
 impl VibeCutApp {
@@ -407,9 +434,13 @@ impl VibeCutApp {
         let decoder = VideoDecoder::new(Arc::clone(&repaint_ctx));
         let audio = AudioEngine::new(cache_dir);
         let thumbs = ThumbnailCache::new();
-        let (init_name, init_exp_dir) = {
+        let (init_name, init_exp_dir, init_alight) = {
             let st = store.lock().unwrap();
-            (st.project.name.clone(), st.exports_dir.clone())
+            (
+                st.project.name.clone(),
+                st.exports_dir.clone(),
+                st.project.editor_mode == "alight",
+            )
         };
         let available_drives = list_available_drives();
 
@@ -474,7 +505,34 @@ impl VibeCutApp {
             show_new_modal: false,
             new_proj_name: "Dự án mới".into(),
             new_proj_aspect: "4:3".into(),
+            editor_mode_alight: init_alight,
+            show_mode_modal: false,
+            alight_left_show_capcut: false,
+            alight_insp_clip: false,
+            cam_auto_kf: true,
+            cam_step: 60.0,
+            selected_cam_kf: None,
+            dragging_bz: None,
         }
+    }
+
+    fn set_editor_mode(&mut self, alight: bool) {
+        self.editor_mode_alight = alight;
+        if alight {
+            self.alight_left_show_capcut = false;
+            self.alight_insp_clip = false;
+        }
+        let mut st = self.store.lock().unwrap();
+        st.project.editor_mode = if alight { "alight".into() } else { "capcut".into() };
+        st.persist();
+        st.set_toast(
+            if alight {
+                "Đã chuyển sang phong cách Alight Motion (Camera 2.5D)"
+            } else {
+                "Đã chuyển sang phong cách CapCut Pro"
+            },
+            false,
+        );
     }
 
     fn toggle_window_fullscreen(&mut self, ctx: &egui::Context) {
@@ -577,11 +635,23 @@ impl VibeCutApp {
         let mut do_redo = false;
         let mut do_player_fs = false;
         let mut do_marker = false;
+        let mut do_cam_kf = false;
+        let mut cam_nudge: Option<(f64, f64)> = None;
+        let is_alight = self.editor_mode_alight;
+        let cstep = self.cam_step;
 
         ctx.input(|i| {
             if i.key_pressed(egui::Key::Space) { self.set_playing(!self.playing); }
-            if i.key_pressed(egui::Key::ArrowLeft) { self.seek_to(self.playhead - 1.0 / 30.0); }
-            if i.key_pressed(egui::Key::ArrowRight) { self.seek_to(self.playhead + 1.0 / 30.0); }
+            if is_alight && i.modifiers.shift {
+                if i.key_pressed(egui::Key::ArrowLeft) { cam_nudge = Some((-cstep, 0.0)); }
+                if i.key_pressed(egui::Key::ArrowRight) { cam_nudge = Some((cstep, 0.0)); }
+                if i.key_pressed(egui::Key::ArrowUp) { cam_nudge = Some((0.0, -cstep)); }
+                if i.key_pressed(egui::Key::ArrowDown) { cam_nudge = Some((0.0, cstep)); }
+            } else {
+                if i.key_pressed(egui::Key::ArrowLeft) { self.seek_to(self.playhead - 1.0 / 30.0); }
+                if i.key_pressed(egui::Key::ArrowRight) { self.seek_to(self.playhead + 1.0 / 30.0); }
+            }
+            if is_alight && !i.modifiers.ctrl && i.key_pressed(egui::Key::C) { do_cam_kf = true; }
             if !i.modifiers.ctrl && i.key_pressed(egui::Key::F) { do_player_fs = true; }
             if !i.modifiers.ctrl && i.key_pressed(egui::Key::M) { do_marker = true; }
             if (i.modifiers.ctrl && i.key_pressed(egui::Key::B)) || (!i.modifiers.ctrl && i.key_pressed(egui::Key::S)) { do_split = true; }
@@ -591,6 +661,18 @@ impl VibeCutApp {
             if i.modifiers.ctrl && i.key_pressed(egui::Key::Z) { do_undo = true; }
             if i.modifiers.ctrl && i.key_pressed(egui::Key::Y) { do_redo = true; }
         });
+
+        if let Some((dx, dy)) = cam_nudge {
+            ui_alight::nudge_camera(&self.store, self.playhead, self.cam_auto_kf, &mut self.selected_cam_kf, dx, dy, 0.0, 0.0, true);
+        }
+        if do_cam_kf {
+            let cur = {
+                let st = self.store.lock().unwrap();
+                eval_camera(&st.project.camera, self.playhead)
+            };
+            ui_alight::set_camera_pose_at(&self.store, self.playhead, &mut self.selected_cam_kf, cur.x, cur.y, cur.zoom, cur.rotation, true);
+            self.store.lock().unwrap().set_toast(format!("Đã đặt mốc Camera @ {:.2}s", self.playhead), false);
+        }
 
         if do_player_fs { self.toggle_player_fullscreen(ctx); }
         if do_marker { self.action_toggle_beat_marker(); }
@@ -1035,7 +1117,30 @@ impl VibeCutApp {
             clear_black(&mut self.preview_buf);
         }
 
-        if !self.hidden_lyrics {
+        let cam = eval_camera(&proj.camera, self.playhead);
+        if cam.active {
+            let video_depth = 1.0 - 0.22 * cam.parallax_depth;
+            let text_depth = 1.0 + 0.35 * cam.parallax_depth;
+            let video_src = self.preview_buf.clone();
+            apply_camera_layer_rgba(&mut self.preview_buf, &video_src, w, h, &cam, video_depth, 1.0, false);
+
+            if !self.hidden_lyrics {
+                let mut lyric_layer = vec![0u8; w * h * 4];
+                self.visible_lyric_boxes = self.fonts.render_lyrics_onto(
+                    &proj.lyrics_track,
+                    self.playhead,
+                    w,
+                    h,
+                    1.0,
+                    &mut lyric_layer,
+                );
+                if !self.visible_lyric_boxes.is_empty() {
+                    apply_camera_layer_rgba(&mut self.preview_buf, &lyric_layer, w, h, &cam, text_depth, 1.0, true);
+                }
+            } else {
+                self.visible_lyric_boxes.clear();
+            }
+        } else if !self.hidden_lyrics {
             self.visible_lyric_boxes = self.fonts.render_lyrics_onto(
                 &proj.lyrics_track,
                 self.playhead,
@@ -1142,20 +1247,24 @@ impl VibeCutApp {
                     ui.label(RichText::new("VibeCut").strong().size(12.5).color(TEXT_PRI));
                     ui.label(RichText::new(format!("{}×{} · {}fps", proj_w, proj_h, proj_fps)).size(10.5).color(TEXT_MUT).monospace());
 
-                    // Centered editable project title (exact CapCut Desktop placement)
-                    let center_pad = ((ui.available_width() - 410.0) * 0.5).max(16.0);
-                    ui.add_space(center_pad);
+                    // Editable project title
                     let mut proj_name = self.store.lock().unwrap().project.name.clone();
                     let te = egui::TextEdit::singleline(&mut proj_name)
                         .frame(false)
-                        .horizontal_align(egui::Align::Center)
-                        .font(FontId::proportional(12.0))
-                        .text_color(TEXT_PRI)
-                        .desired_width(210.0);
+                        .font(FontId::proportional(11.5))
+                        .text_color(TEXT_SEC)
+                        .desired_width(136.0);
                     if attach_tooltip(ui.add(te), "Nhấn để đổi tên dự án").changed() {
                         let mut st = self.store.lock().unwrap();
                         st.project.name = proj_name;
                         st.persist();
+                    }
+
+                    // Prominent centered 2-Card Style Switcher ("tách ra 2 ô chọn phong cách edit")
+                    let center_pad = ((ui.available_width() - 620.0) * 0.5).max(8.0);
+                    ui.add_space(center_pad);
+                    if let Some(new_alight) = ui_alight::draw_top_mode_switcher(ui, self.editor_mode_alight) {
+                        self.set_editor_mode(new_alight);
                     }
 
                     ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
@@ -1168,6 +1277,31 @@ impl VibeCutApp {
                             drop(st);
                             self.available_drives = list_available_drives();
                             self.show_export_modal = true;
+                        }
+
+                        // Visible 1-click Update Button right on the Top Bar!
+                        let (is_upd, upd_msg) = self_update_status();
+                        let upd_lbl = if is_upd { "Đang tải..." } else { "Cập nhật" };
+                        let upd_btn = egui::Button::new(RichText::new(upd_lbl).size(11.0).color(if is_upd { ui_alight::AM_GREEN } else { TEXT_PRI }))
+                            .fill(if is_upd { ui_alight::AM_GREEN_DIM } else { BG_CARD })
+                            .stroke(Stroke::new(1.0_f32, if is_upd { ui_alight::AM_GREEN } else { BORDER }))
+                            .rounding(Rounding::same(4.0));
+                        let upd_tip = if is_upd && !upd_msg.is_empty() {
+                            upd_msg.as_str()
+                        } else {
+                            "Tải & cập nhật đè VibeCut.exe mới nhất từ GitHub (không cần xóa app)"
+                        };
+                        if attach_tooltip(ui.add_enabled(!is_upd, upd_btn).on_hover_cursor(egui::CursorIcon::PointingHand), upd_tip).clicked() {
+                            spawn_self_update(Arc::clone(&self.store), Arc::clone(&self.repaint_ctx));
+                        }
+
+                        // 2-Card Mode Chooser Modal Button
+                        let mode_btn = egui::Button::new(RichText::new("2 Phong cách").size(11.0).color(TEXT_PRI))
+                            .fill(BG_CARD)
+                            .stroke(Stroke::new(1.0_f32, BORDER))
+                            .rounding(Rounding::same(4.0));
+                        if attach_tooltip(ui.add(mode_btn).on_hover_cursor(egui::CursorIcon::PointingHand), "Mở bảng chọn 2 phong cách: CapCut Pro / Alight Motion").clicked() {
+                            self.show_mode_modal = true;
                         }
 
                         let es = self.store.lock().unwrap().export_state.clone();
@@ -1226,6 +1360,41 @@ impl VibeCutApp {
             .frame(egui::Frame::none().fill(BG_PANEL))
             .show(ctx, |ui| {
                 let panel_rect = ui.max_rect();
+
+                // Alight Motion Mode: Show Camera 2.5D Motion Presets Studio (with 1-click access to CapCut Media/Fonts/Filters!)
+                if self.editor_mode_alight {
+                    let tab_h = 30.0_f32;
+                    let (tr, _) = ui.allocate_exact_size(Vec2::new(ui.available_width(), tab_h), Sense::hover());
+                    let tp = ui.painter_at(tr);
+                    tp.rect_filled(tr, Rounding::ZERO, BG_TOP);
+                    tp.line_segment([Pos2::new(tr.min.x, tr.max.y - 0.5), Pos2::new(tr.max.x, tr.max.y - 0.5)], Stroke::new(1.0_f32, BORDER));
+                    let hw = tr.width() * 0.5;
+                    let r_cam = Rect::from_min_size(tr.min, Vec2::new(hw, tab_h));
+                    let r_lib = Rect::from_min_size(Pos2::new(tr.min.x + hw, tr.min.y), Vec2::new(hw, tab_h));
+                    let resp_cam = ui.interact(r_cam, ui.id().with("am_l_cam"), Sense::click()).on_hover_cursor(egui::CursorIcon::PointingHand);
+                    let resp_lib = ui.interact(r_lib, ui.id().with("am_l_lib"), Sense::click()).on_hover_cursor(egui::CursorIcon::PointingHand);
+                    let on_cam = !self.alight_left_show_capcut;
+                    tp.text(r_cam.center(), Align2::CENTER_CENTER, "Camera 2.5D & Mẫu AM", FontId::proportional(11.5), if on_cam { ui_alight::AM_GREEN } else { TEXT_SEC });
+                    tp.text(r_lib.center(), Align2::CENTER_CENTER, "Kho Media / Chữ / Lọc", FontId::proportional(11.5), if !on_cam { ACCENT } else { TEXT_SEC });
+                    if on_cam {
+                        tp.rect_filled(Rect::from_min_size(Pos2::new(r_cam.min.x + 12.0, r_cam.max.y - 2.0), Vec2::new(r_cam.width() - 24.0, 2.0)), Rounding::ZERO, ui_alight::AM_GREEN);
+                    } else {
+                        tp.rect_filled(Rect::from_min_size(Pos2::new(r_lib.min.x + 12.0, r_lib.max.y - 2.0), Vec2::new(r_lib.width() - 24.0, 2.0)), Rounding::ZERO, ACCENT);
+                    }
+                    if resp_cam.clicked() { self.alight_left_show_capcut = false; }
+                    if resp_lib.clicked() { self.alight_left_show_capcut = true; }
+
+                    if !self.alight_left_show_capcut {
+                        egui::Frame::none().inner_margin(egui::Margin::same(10.0)).show(ui, |ui| {
+                            ui_alight::draw_alight_left_body(ui, &self.store, self.playhead, &mut self.selected_cam_kf);
+                        });
+                        ui.painter().line_segment(
+                            [Pos2::new(panel_rect.max.x - 0.5, panel_rect.min.y), Pos2::new(panel_rect.max.x - 0.5, panel_rect.max.y)],
+                            Stroke::new(1.0_f32, BORDER),
+                        );
+                        return;
+                    }
+                }
 
                 // Row A: Official CapCut Desktop 6-Icon Horizontal Menu Ribbon (48px)
                 let ribbon_h = 48.0_f32;
@@ -2105,17 +2274,62 @@ impl VibeCutApp {
                     Stroke::new(1.0_f32, BORDER),
                 );
                 // Top 28px header bar aligned cleanly with "Trình phát"
-                let hdr_title = match &self.selected {
-                    None => "Chi tiết dự án",
-                    Some(Selection { track: TrackKind::Lyrics, .. }) => "Văn bản",
-                    Some(Selection { track: TrackKind::Video, .. }) => "Video",
-                    Some(Selection { track: TrackKind::Audio, .. }) => "Âm thanh",
-                };
-                let (ihdr, _) = ui.allocate_exact_size(Vec2::new(ui.available_width(), 28.0), Sense::hover());
-                let ip = ui.painter_at(ihdr);
-                ip.rect_filled(ihdr, Rounding::ZERO, BG_TOP);
-                ip.text(Pos2::new(ihdr.min.x + 12.0, ihdr.center().y), Align2::LEFT_CENTER, hdr_title, FontId::proportional(11.5), TEXT_PRI);
-                ip.line_segment([Pos2::new(ihdr.min.x, ihdr.max.y - 0.5), Pos2::new(ihdr.max.x, ihdr.max.y - 0.5)], Stroke::new(1.0_f32, BORDER));
+                if self.editor_mode_alight {
+                    let (ihdr, _) = ui.allocate_exact_size(Vec2::new(ui.available_width(), 30.0), Sense::hover());
+                    let ip = ui.painter_at(ihdr);
+                    ip.rect_filled(ihdr, Rounding::ZERO, BG_TOP);
+                    ip.line_segment([Pos2::new(ihdr.min.x, ihdr.max.y - 0.5), Pos2::new(ihdr.max.x, ihdr.max.y - 0.5)], Stroke::new(1.0_f32, BORDER));
+                    let hw = ihdr.width() * 0.5;
+                    let r_cam = Rect::from_min_size(ihdr.min, Vec2::new(hw, 30.0));
+                    let r_clip = Rect::from_min_size(Pos2::new(ihdr.min.x + hw, ihdr.min.y), Vec2::new(hw, 30.0));
+                    let resp_cam = ui.interact(r_cam, ui.id().with("am_r_cam"), Sense::click()).on_hover_cursor(egui::CursorIcon::PointingHand);
+                    let resp_clip = ui.interact(r_clip, ui.id().with("am_r_clip"), Sense::click()).on_hover_cursor(egui::CursorIcon::PointingHand);
+                    let on_cam = !self.alight_insp_clip;
+                    ip.text(r_cam.center(), Align2::CENTER_CENTER, "Camera 2.5D & Bezier", FontId::proportional(11.0), if on_cam { ui_alight::AM_GREEN } else { TEXT_SEC });
+                    ip.text(r_clip.center(), Align2::CENTER_CENTER, "Clip đang chọn", FontId::proportional(11.0), if !on_cam { ACCENT } else { TEXT_SEC });
+                    if on_cam {
+                        ip.rect_filled(Rect::from_min_size(Pos2::new(r_cam.min.x + 10.0, r_cam.max.y - 2.0), Vec2::new(r_cam.width() - 20.0, 2.0)), Rounding::ZERO, ui_alight::AM_GREEN);
+                    } else {
+                        ip.rect_filled(Rect::from_min_size(Pos2::new(r_clip.min.x + 10.0, r_clip.max.y - 2.0), Vec2::new(r_clip.width() - 20.0, 2.0)), Rounding::ZERO, ACCENT);
+                    }
+                    if resp_cam.clicked() { self.alight_insp_clip = false; }
+                    if resp_clip.clicked() { self.alight_insp_clip = true; }
+
+                    if !self.alight_insp_clip {
+                        let mut jump_t: Option<f64> = None;
+                        egui::Frame::none()
+                            .fill(BG_PANEL)
+                            .inner_margin(egui::Margin { left: 10.0, right: 10.0, top: 8.0, bottom: 10.0 })
+                            .show(ui, |ui| {
+                                ui_alight::draw_alight_right_inspector(
+                                    ui,
+                                    &self.store,
+                                    self.playhead,
+                                    &mut self.cam_auto_kf,
+                                    &mut self.cam_step,
+                                    &mut self.selected_cam_kf,
+                                    &mut self.dragging_bz,
+                                    &mut jump_t,
+                                );
+                            });
+                        if let Some(jt) = jump_t {
+                            self.seek_to(jt);
+                        }
+                        return;
+                    }
+                } else {
+                    let hdr_title = match &self.selected {
+                        None => "Chi tiết dự án",
+                        Some(Selection { track: TrackKind::Lyrics, .. }) => "Văn bản",
+                        Some(Selection { track: TrackKind::Video, .. }) => "Video",
+                        Some(Selection { track: TrackKind::Audio, .. }) => "Âm thanh",
+                    };
+                    let (ihdr, _) = ui.allocate_exact_size(Vec2::new(ui.available_width(), 28.0), Sense::hover());
+                    let ip = ui.painter_at(ihdr);
+                    ip.rect_filled(ihdr, Rounding::ZERO, BG_TOP);
+                    ip.text(Pos2::new(ihdr.min.x + 12.0, ihdr.center().y), Align2::LEFT_CENTER, hdr_title, FontId::proportional(11.5), TEXT_PRI);
+                    ip.line_segment([Pos2::new(ihdr.min.x, ihdr.max.y - 0.5), Pos2::new(ihdr.max.x, ihdr.max.y - 0.5)], Stroke::new(1.0_f32, BORDER));
+                }
 
                 egui::Frame::none()
                     .fill(BG_PANEL)
@@ -2833,8 +3047,11 @@ impl VibeCutApp {
                             rows.push((TrackKind::Audio, audio_layers, true));
                         }
 
+                        let show_cam_lane = self.editor_mode_alight || proj.camera.enabled || !proj.camera.keyframes.is_empty();
+                        let cam_lane_h = if show_cam_lane { 30.0_f32 } else { 0.0_f32 };
+                        let cam_offset = if show_cam_lane { cam_lane_h + lane_gap } else { 0.0_f32 };
                         let timeline_w = ((total_dur as f32 + 4.0) * px).max(ui.available_width() - rail_w - 8.0);
-                        let total_h = ruler_h + rows.len() as f32 * (lane_h + lane_gap) + 8.0;
+                        let total_h = ruler_h + cam_offset + rows.len() as f32 * (lane_h + lane_gap) + 8.0;
 
                         egui::ScrollArea::both().show(ui, |ui| {
                             let (rect, resp) = ui.allocate_exact_size(Vec2::new(rail_w + timeline_w, total_h), Sense::click_and_drag());
@@ -2861,10 +3078,39 @@ impl VibeCutApp {
                                 }
                             }
 
+                            let mut cam_kf_hits: Vec<(usize, Pos2)> = Vec::new();
+                            if show_cam_lane {
+                                let cy = rect.min.y + ruler_h + 4.0;
+                                let r_cam_rail = Rect::from_min_size(Pos2::new(rect.min.x, cy), Vec2::new(rail_w - 1.0, cam_lane_h));
+                                let r_cam_lane = Rect::from_min_size(Pos2::new(track_left, cy), Vec2::new(timeline_w, cam_lane_h));
+                                painter.rect_filled(r_cam_rail, Rounding::ZERO, Color32::from_rgb(14, 28, 24));
+                                painter.text(r_cam_rail.center(), Align2::CENTER_CENTER, format!("CAM {}", proj.camera.keyframes.len()), FontId::proportional(10.0), ui_alight::AM_GREEN);
+                                painter.rect_filled(r_cam_lane, Rounding::ZERO, Color32::from_rgb(12, 22, 19));
+                                painter.line_segment([Pos2::new(rect.min.x, r_cam_lane.max.y + 2.0), Pos2::new(rect.max.x, r_cam_lane.max.y + 2.0)], Stroke::new(1.0_f32, BORDER_SUBTLE));
+
+                                let mut kfs = proj.camera.keyframes.clone();
+                                kfs.sort_by(|a, b| a.time.partial_cmp(&b.time).unwrap_or(std::cmp::Ordering::Equal));
+                                if kfs.len() >= 2 {
+                                    let x0 = track_left + kfs[0].time as f32 * px;
+                                    let x1 = track_left + kfs[kfs.len() - 1].time as f32 * px;
+                                    painter.rect_filled(
+                                        Rect::from_min_max(Pos2::new(x0, r_cam_lane.center().y - 2.0), Pos2::new(x1, r_cam_lane.center().y + 2.0)),
+                                        Rounding::same(2.0),
+                                        Color32::from_rgba_unmultiplied(16, 185, 129, 130),
+                                    );
+                                }
+                                for (ki, kf) in kfs.iter().enumerate() {
+                                    let kp = Pos2::new(track_left + kf.time as f32 * px, r_cam_lane.center().y);
+                                    let is_sel = self.selected_cam_kf == Some(ki);
+                                    draw_diamond(&painter, kp, if is_sel { 6.5 } else { 5.5 }, if is_sel { ui_alight::AM_GOLD } else { ui_alight::AM_GREEN });
+                                    cam_kf_hits.push((ki, kp));
+                                }
+                            }
+
                             let mut lane_rects: Vec<(TrackKind, usize, Rect)> = Vec::new();
                             let mut rail_toggle_hits: Vec<(TrackKind, Rect)> = Vec::new();
                             for (ri, &(trk, layer, is_ghost)) in rows.iter().enumerate() {
-                                let y = rect.min.y + ruler_h + 4.0 + ri as f32 * (lane_h + lane_gap);
+                                let y = rect.min.y + ruler_h + 4.0 + cam_offset + ri as f32 * (lane_h + lane_gap);
                                 let r_rail = Rect::from_min_size(Pos2::new(rect.min.x, y), Vec2::new(rail_w - 1.0, lane_h));
                                 let r_lane = Rect::from_min_size(Pos2::new(track_left, y), Vec2::new(timeline_w, lane_h));
                                 lane_rects.push((trk, layer, r_lane));
@@ -3144,6 +3390,21 @@ impl VibeCutApp {
                                         self.drag = Some(DragMode::Scrub);
                                     } else if !handled && rect.contains(pos) {
                                         let mut matched = false;
+                                        for &(ki, kp) in &cam_kf_hits {
+                                            if kp.distance(pos) <= 9.0 {
+                                                self.selected_cam_kf = Some(ki);
+                                                let orig_t = {
+                                                    let mut kfs = self.store.lock().unwrap().project.camera.keyframes.clone();
+                                                    kfs.sort_by(|a, b| a.time.partial_cmp(&b.time).unwrap_or(std::cmp::Ordering::Equal));
+                                                    kfs.get(ki).map(|k| k.time).unwrap_or(0.0)
+                                                };
+                                                self.seek_to(orig_t);
+                                                self.drag = Some(DragMode::CameraKeyframe { kf_idx: ki, orig_time: orig_t, start_x: pos.x, moved: false });
+                                                matched = true;
+                                                break;
+                                            }
+                                        }
+                                        if !matched {
                                         'outer: for hc in hits.iter().rev() {
                                             for &(ki, kp) in &hc.kfs {
                                                 if kp.distance(pos) <= 7.5 {
@@ -3179,6 +3440,7 @@ impl VibeCutApp {
                                                 break;
                                             }
                                         }
+                                        }
                                         if !matched && pos.x >= track_left {
                                             self.selected = None;
                                             self.active_word_idx = None;
@@ -3209,6 +3471,8 @@ impl VibeCutApp {
                                         DragMode::TrimLeft { moved, .. }
                                         | DragMode::TrimRight { moved, .. }
                                         | DragMode::Keyframe { moved, .. }
+                                        | DragMode::CameraKeyframe { moved, .. }
+                                        | DragMode::CameraPan { moved, .. }
                                         | DragMode::Canvas { moved, .. } => (moved, None),
                                         DragMode::Scrub => (false, None),
                                     };
@@ -3303,7 +3567,21 @@ impl VibeCutApp {
                 drop(st);
                 if let Some(ph) = new_ph { self.playhead = ph; }
             }
-            DragMode::Canvas { .. } | DragMode::Scrub => {}
+            DragMode::CameraKeyframe { kf_idx, orig_time, start_x, moved } => {
+                let dt = ((pos.x - *start_x) / px) as f64;
+                if (pos.x - *start_x).abs() <= 2.0 && !*moved { return; }
+                let mut st = self.store.lock().unwrap();
+                if !*moved { st.snapshot_undo(); *moved = true; }
+                st.project.camera.keyframes.sort_by(|a, b| a.time.partial_cmp(&b.time).unwrap_or(std::cmp::Ordering::Equal));
+                let nt = ((*orig_time + dt).max(0.0) * 100.0).round() / 100.0;
+                if let Some(k) = st.project.camera.keyframes.get_mut(*kf_idx) {
+                    k.time = nt;
+                }
+                st.revision += 1;
+                drop(st);
+                self.playhead = nt;
+            }
+            DragMode::CameraPan { .. } | DragMode::Canvas { .. } | DragMode::Scrub => {}
         }
     }
 
@@ -3401,7 +3679,13 @@ impl VibeCutApp {
                         let (hdr_r, _) = ui.allocate_exact_size(Vec2::new(ui.available_width(), 28.0), Sense::hover());
                         let hp = ui.painter_at(hdr_r);
                         hp.rect_filled(hdr_r, Rounding::ZERO, BG_TOP);
-                        hp.text(Pos2::new(hdr_r.min.x + 12.0, hdr_r.center().y), Align2::LEFT_CENTER, "Trình phát", FontId::proportional(11.5), TEXT_SEC);
+                        hp.text(
+                            Pos2::new(hdr_r.min.x + 12.0, hdr_r.center().y),
+                            Align2::LEFT_CENTER,
+                            if self.editor_mode_alight { "Khung Camera 2.5D · Alight Motion" } else { "Trình phát · CapCut Pro" },
+                            FontId::proportional(11.5),
+                            if self.editor_mode_alight { ui_alight::AM_GREEN } else { TEXT_SEC },
+                        );
                         hp.text(
                             Pos2::new(hdr_r.max.x - 12.0, hdr_r.center().y),
                             Align2::RIGHT_CENTER,
@@ -3435,6 +3719,10 @@ impl VibeCutApp {
                         painter.rect_stroke(canvas_rect, Rounding::ZERO, Stroke::new(1.0_f32, BORDER));
 
                         let (pw, ph) = self.preview_dims_wh;
+                        if self.editor_mode_alight {
+                            let cam_track = self.store.lock().unwrap().project.camera.clone();
+                            ui_alight::paint_camera_stage_overlay(&painter, canvas_rect, pw, ph, &cam_track, self.playhead);
+                        }
                         let sx = disp_w / (pw.max(1) as f32);
                         let sy = disp_h / (ph.max(1) as f32);
                         let sel_lyric_box = match &self.selected {
@@ -3473,7 +3761,14 @@ impl VibeCutApp {
                             None
                         };
                         if resp.hovered() {
-                            if let Some(hp) = ctx.input(|i| i.pointer.hover_pos()) {
+                            if self.editor_mode_alight {
+                                ctx.set_cursor_icon(egui::CursorIcon::Grab);
+                                let scroll_y = ctx.input(|i| i.smooth_scroll_delta.y);
+                                if scroll_y.abs() > 0.5 {
+                                    let dz = if scroll_y > 0.0 { 0.08 } else { -0.08 };
+                                    ui_alight::nudge_camera(&self.store, self.playhead, self.cam_auto_kf, &mut self.selected_cam_kf, 0.0, 0.0, dz, 0.0, false);
+                                }
+                            } else if let Some(hp) = ctx.input(|i| i.pointer.hover_pos()) {
                                 if hit_lyric_at(hp).is_some() {
                                     ctx.set_cursor_icon(egui::CursorIcon::Move);
                                 }
@@ -3481,7 +3776,7 @@ impl VibeCutApp {
                         }
                         if resp.double_clicked() {
                             self.toggle_player_fullscreen(ctx);
-                        } else if resp.clicked() {
+                        } else if resp.clicked() && !self.editor_mode_alight {
                             if let Some(pt) = resp.interact_pointer_pos() {
                                 if let Some(cid) = hit_lyric_at(pt) {
                                     self.select_item(TrackKind::Lyrics, cid);
@@ -3490,6 +3785,20 @@ impl VibeCutApp {
                         }
                         if resp.drag_started() {
                             if let Some(pos) = resp.interact_pointer_pos() {
+                                if self.editor_mode_alight {
+                                    let cur = {
+                                        let st = self.store.lock().unwrap();
+                                        eval_camera(&st.project.camera, self.playhead)
+                                    };
+                                    self.drag = Some(DragMode::CameraPan {
+                                        start_x: cur.x,
+                                        start_y: cur.y,
+                                        start_z: cur.zoom,
+                                        start_rot: cur.rotation,
+                                        start_mouse: pos,
+                                        moved: false,
+                                    });
+                                } else {
                                 if let Some(cid) = hit_lyric_at(pos) {
                                     self.select_item(TrackKind::Lyrics, cid);
                                 }
@@ -3509,10 +3818,30 @@ impl VibeCutApp {
                                         });
                                     }
                                 }
+                                }
                             }
                         }
                         if resp.dragged() {
-                            if let (Some(DragMode::Canvas { track, ref id, start_x_val, start_y_val, start_mouse, ref mut guide_x, ref mut guide_y, ref mut cur_x, ref mut cur_y, ref mut moved }), Some(pos)) = (&mut self.drag, resp.interact_pointer_pos()) {
+                            if let (Some(DragMode::CameraPan { start_x, start_y, start_z, start_rot, start_mouse, ref mut moved }), Some(pos)) = (&mut self.drag, resp.interact_pointer_pos()) {
+                                let dx = ((pos.x - start_mouse.x) / sx) as f64;
+                                let dy = ((pos.y - start_mouse.y) / sy) as f64;
+                                if dx.abs() > 1.0 || dy.abs() > 1.0 || *moved {
+                                    if !*moved {
+                                        self.store.lock().unwrap().snapshot_undo();
+                                        *moved = true;
+                                    }
+                                    ui_alight::set_camera_pose_at(
+                                        &self.store,
+                                        self.playhead,
+                                        &mut self.selected_cam_kf,
+                                        (*start_x - dx).round(),
+                                        (*start_y - dy).round(),
+                                        *start_z,
+                                        *start_rot,
+                                        false,
+                                    );
+                                }
+                            } else if let (Some(DragMode::Canvas { track, ref id, start_x_val, start_y_val, start_mouse, ref mut guide_x, ref mut guide_y, ref mut cur_x, ref mut cur_y, ref mut moved }), Some(pos)) = (&mut self.drag, resp.interact_pointer_pos()) {
                                 let dx = ((pos.x - start_mouse.x) / sx) as f64;
                                 let dy = ((pos.y - start_mouse.y) / sy) as f64;
                                 if dx.abs() <= 1.0 && dy.abs() <= 1.0 && !*moved {
@@ -3555,7 +3884,7 @@ impl VibeCutApp {
                             }
                         }
                         if resp.drag_stopped() {
-                            if let Some(DragMode::Canvas { moved, .. }) = self.drag.take() {
+                            if let Some(DragMode::Canvas { moved, .. } | DragMode::CameraPan { moved, .. }) = self.drag.take() {
                                 if moved { self.store.lock().unwrap().persist(); }
                             }
                         }
@@ -3951,6 +4280,10 @@ impl VibeCutApp {
             {
                 self.ctx_menu = None;
             }
+        }
+
+        if let Some(new_alight) = ui_alight::draw_mode_picker_modal(ctx, self.editor_mode_alight, &mut self.show_mode_modal) {
+            self.set_editor_mode(new_alight);
         }
 
         let toast = self.store.lock().unwrap().toast.clone();

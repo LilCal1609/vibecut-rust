@@ -5,14 +5,13 @@ mod mcp;
 mod media;
 mod model;
 mod ui;
+mod ui_alight;
 
 use crate::model::{find_existing_path, ProjectStore};
 use crate::ui::VibeCutApp;
-use std::net::{SocketAddr, TcpStream};
-use std::path::{Path, PathBuf};
-use std::process::Command;
+use std::path::PathBuf;
 use std::sync::{Arc, Mutex};
-use std::time::{Duration, SystemTime, UNIX_EPOCH};
+use std::time::Duration;
 
 fn resolve_paths() -> (PathBuf, PathBuf, PathBuf, PathBuf, PathBuf, PathBuf) {
     let user = std::env::var("USERPROFILE").unwrap_or_else(|_| ".".into());
@@ -54,73 +53,6 @@ fn resolve_paths() -> (PathBuf, PathBuf, PathBuf, PathBuf, PathBuf, PathBuf) {
     (projects_dir, exports_dir, builtin_fonts_dir, svn_fonts_dir, uploads_dir, cache_dir)
 }
 
-fn find_edge_app_browser() -> Option<PathBuf> {
-    let candidates = [
-        r"C:\Program Files (x86)\Microsoft\Edge\Application\msedge.exe",
-        r"C:\Program Files\Microsoft\Edge\Application\msedge.exe",
-        r"C:\Program Files\Google\Chrome\Application\chrome.exe",
-    ];
-    for c in candidates {
-        let p = Path::new(c);
-        if p.exists() {
-            return Some(p.to_path_buf());
-        }
-    }
-    None
-}
-
-fn is_local_vibecut_running(port: u16) -> bool {
-    let Ok(addr) = format!("127.0.0.1:{}", port).parse::<SocketAddr>() else {
-        return false;
-    };
-    TcpStream::connect_timeout(&addr, Duration::from_millis(120)).is_ok()
-}
-
-fn spawn_edge_app_window(port: u16, cache_dir: &Path) -> bool {
-    let Some(browser) = find_edge_app_browser() else {
-        return false;
-    };
-    let profile_dir = cache_dir.join("web_app_profile");
-    let _ = std::fs::create_dir_all(&profile_dir);
-    // Sentinel file tells Chromium/Edge that first-run onboarding is done so it NEVER opens a 2nd welcome tab!
-    let first_run = profile_dir.join("First Run");
-    if !first_run.exists() {
-        let _ = std::fs::write(&first_run, b"");
-    }
-    let url = format!("http://127.0.0.1:{}/", port);
-    Command::new(&browser)
-        .args([
-            &format!("--app={}", url),
-            &format!("--user-data-dir={}", profile_dir.to_string_lossy()),
-            "--window-size=1440,900",
-            "--no-first-run",
-            "--no-default-browser-check",
-            "--disable-session-crashed-bubble",
-            "--disable-background-mode",
-            "--disable-sync",
-            "--disable-extensions",
-            "--disable-features=msEdgeSidebarV2",
-        ])
-        .spawn()
-        .is_ok()
-}
-
-fn launch_hybrid_app_window(port: u16, cache_dir: &Path) -> bool {
-    if !spawn_edge_app_window(port, cache_dir) {
-        return false;
-    }
-    // Keep VibeCut's Rust HTTP/GPU server alive cleanly using UI heartbeat + beforeunload signal,
-    // instead of Edge child.wait() (which returns immediately when Edge hands off to its broker process!).
-    let started_ms = SystemTime::now().duration_since(UNIX_EPOCH).map(|d| d.as_millis() as u64).unwrap_or(0);
-    loop {
-        std::thread::sleep(Duration::from_millis(400));
-        if mcp::should_exit_window_closed(started_ms) {
-            break;
-        }
-    }
-    true
-}
-
 fn main() -> eframe::Result<()> {
     let (projects_dir, exports_dir, builtin_fonts_dir, svn_fonts_dir, uploads_dir, cache_dir) = resolve_paths();
     let args: Vec<String> = std::env::args().collect();
@@ -149,46 +81,31 @@ fn main() -> eframe::Result<()> {
         }
     }
 
-    // Single-instance check: if VibeCut Hybrid Server is already live on 4319, just open its window instead of spawning a duplicate!
-    let force_egui = args.iter().any(|a| a == "--native-egui");
-    let server_only = args.iter().any(|a| a == "--server-only");
-    if !force_egui && !server_only && is_local_vibecut_running(mcp::LIVE_API_PORT) {
-        let _ = spawn_edge_app_window(mcp::LIVE_API_PORT, &cache_dir);
-        return Ok(());
-    }
-
     let store = Arc::new(Mutex::new(ProjectStore::new(projects_dir, exports_dir)));
     let repaint_ctx: Arc<Mutex<Option<egui::Context>>> = Arc::new(Mutex::new(None));
 
-    // Start Rust Hybrid Studio + MCP co-editing HTTP server on 127.0.0.1:4319
-    let port = mcp::start_live_ipc_server(
+    // Background live co-editing IPC server (127.0.0.1:4319) for Antigravity MCP — does NOT open any browser!
+    let _ = mcp::start_live_ipc_server(
         Arc::clone(&store),
         builtin_fonts_dir.clone(),
         svn_fonts_dir.clone(),
         uploads_dir.clone(),
         cache_dir.clone(),
         Arc::clone(&repaint_ctx),
-    )
-    .unwrap_or(mcp::LIVE_API_PORT);
+    );
 
-    // Headless server mode (`VibeCut.exe --server-only`)
-    if server_only {
+    if args.iter().any(|a| a == "--server-only") {
         loop {
             std::thread::sleep(Duration::from_secs(60));
         }
     }
 
-    // Default Hybrid Desktop App Window (Rust GPU Engine + HTML5/SVG/Canvas Dual-Mode CapCut/Alight Motion UI)
-    if !force_egui && launch_hybrid_app_window(port, &cache_dir) {
-        return Ok(());
-    }
-
-    // Fallback or `--native-egui`: Pure Rust WGPU egui Desktop UI
+    // 100% Native Standalone GPU Desktop App (`VibeCut.exe` — zero Edge/browser tabs!)
     let options = eframe::NativeOptions {
         viewport: egui::ViewportBuilder::default()
-            .with_title("VibeCut Studio")
-            .with_inner_size([1360.0, 820.0])
-            .with_min_inner_size([960.0, 600.0])
+            .with_title("VibeCut Studio — CapCut Pro & Alight Motion 2.5D")
+            .with_inner_size([1400.0, 860.0])
+            .with_min_inner_size([980.0, 620.0])
             .with_icon(build_window_icon())
             .with_maximized(true),
         renderer: eframe::Renderer::Wgpu,
