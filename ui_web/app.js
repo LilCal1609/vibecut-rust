@@ -1879,6 +1879,38 @@
       };
     });
 
+    // Update button right on top bar + menu
+    let updatePoll = null;
+    async function triggerSelfUpdate() {
+      const btn = $('btn-self-update');
+      const lbl = $('lbl-update-btn');
+      if (btn) btn.disabled = true;
+      if (lbl) lbl.textContent = 'Đang tải...';
+      showToast('Đang tải bản VibeCut.exe mới nhất từ GitHub...');
+      try {
+        const res = await api('POST', '/api/self-update', {});
+        if (!res.ok && res.error) showToast(res.error);
+      } catch (_) {}
+      clearInterval(updatePoll);
+      updatePoll = setInterval(async () => {
+        try {
+          const st = await api('GET', '/api/update/status');
+          if (st.status) showToast(st.status);
+          if (!st.updating) {
+            clearInterval(updatePoll);
+            if (btn) btn.disabled = false;
+            if (lbl) lbl.textContent = 'Cập nhật';
+          }
+        } catch (_) {
+          // Server exited to replace exe & relaunch — reconnect cleanly after restart
+          clearInterval(updatePoll);
+          showToast('Đang thay file VibeCut.exe & khởi động lại...');
+          setTimeout(() => location.reload(), 3200);
+        }
+      }, 700);
+    }
+    $('btn-self-update').onclick = triggerSelfUpdate;
+
     // Menu popover
     $('btn-menu').onclick = (e) => { e.stopPropagation(); $('menu-popover').classList.toggle('hidden'); };
     window.addEventListener('click', () => $('menu-popover').classList.add('hidden'));
@@ -1893,7 +1925,7 @@
         else if (act === 'import-srt') importSrtDialog();
         else if (act === 'export-srt') exportSrtDialog();
         else if (act === 'mode-modal') $('mode-modal').classList.remove('hidden');
-        else if (act === 'self-update') { await api('POST', '/api/self-update', {}); showToast('Đang kiểm tra & tải bản VibeCut.exe mới nhất...'); }
+        else if (act === 'self-update') triggerSelfUpdate();
       };
     });
 

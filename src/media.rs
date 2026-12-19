@@ -2090,14 +2090,38 @@ pub fn adb_pull_phone_video(remote_path: &str, uploads_dir: &Path) -> Result<Med
 
 pub const LATEST_EXE_URL: &str = "https://github.com/LilCal1609/vibecut-rust/releases/latest/download/VibeCut.exe";
 
+static UPDATE_STATE: OnceLock<Mutex<(bool, String)>> = OnceLock::new();
+
+fn update_state_lock() -> &'static Mutex<(bool, String)> {
+    UPDATE_STATE.get_or_init(|| Mutex::new((false, String::new())))
+}
+
+pub fn self_update_status() -> (bool, String) {
+    update_state_lock().lock().unwrap_or_else(|e| e.into_inner()).clone()
+}
+
 /// Download the latest VibeCut.exe from GitHub Releases and overwrite the current executable in place.
-pub fn spawn_self_update(store: Arc<Mutex<ProjectStore>>, repaint_ctx: Arc<Mutex<Option<egui::Context>>>) {
+/// Returns false if an update is already running.
+pub fn spawn_self_update(store: Arc<Mutex<ProjectStore>>, repaint_ctx: Arc<Mutex<Option<egui::Context>>>) -> bool {
     {
-        let mut st = store.lock().unwrap();
+        let mut us = update_state_lock().lock().unwrap_or_else(|e| e.into_inner());
+        if us.0 {
+            return false;
+        }
+        us.0 = true;
+        us.1 = "Đang tải bản VibeCut.exe mới nhất từ GitHub...".into();
+    }
+    {
+        let mut st = store.lock().unwrap_or_else(|e| e.into_inner());
         st.set_toast("Đang tải bản VibeCut.exe mới nhất từ GitHub...", false);
     }
     thread::spawn(move || {
-        let Ok(cur_exe) = std::env::current_exe() else { return; };
+        let Ok(cur_exe) = std::env::current_exe() else {
+            let mut us = update_state_lock().lock().unwrap_or_else(|e| e.into_inner());
+            us.0 = false;
+            us.1 = "Không xác định được đường dẫn VibeCut.exe".into();
+            return;
+        };
         let Some(dir) = cur_exe.parent() else { return; };
         let tmp_new = dir.join("VibeCut.exe.new");
         let backup_dir = dir.join("_trash_backup");
@@ -2111,9 +2135,13 @@ pub fn spawn_self_update(store: Arc<Mutex<ProjectStore>>, repaint_ctx: Arc<Mutex
         let ok_size = tmp_new.metadata().map(|m| m.len()).unwrap_or(0);
         match dl {
             Ok(o) if o.status.success() && ok_size > 5_000_000 => {
-                // Spawn tiny detached cmd updater: waits 1s for current exe to exit, backs up old, overwrites & relaunches
+                {
+                    let mut us = update_state_lock().lock().unwrap_or_else(|e| e.into_inner());
+                    us.1 = format!("Tải xong ({:.1} MB)! Đang cập nhật đè & khởi động lại...", ok_size as f64 / (1024.0 * 1024.0));
+                }
+                thread::sleep(Duration::from_millis(450));
                 let bat = format!(
-                    "timeout /t 1 /nobreak >nul & move /Y \"{}\" \"{}\" >nul 2>&1 & move /Y \"{}\" \"{}\" >nul & start \"\" \"{}\"",
+                    "timeout /t 2 /nobreak >nul & move /Y \"{}\" \"{}\" >nul 2>&1 & move /Y \"{}\" \"{}\" >nul & start \"\" \"{}\"",
                     cur_exe.display(),
                     backup_old.display(),
                     tmp_new.display(),
@@ -2125,14 +2153,20 @@ pub fn spawn_self_update(store: Arc<Mutex<ProjectStore>>, repaint_ctx: Arc<Mutex
             }
             _ => {
                 let _ = fs::remove_file(&tmp_new);
-                let mut st = store.lock().unwrap();
+                {
+                    let mut us = update_state_lock().lock().unwrap_or_else(|e| e.into_inner());
+                    us.0 = false;
+                    us.1 = "Không tải được bản cập nhật (kiểm tra mạng)".into();
+                }
+                let mut st = store.lock().unwrap_or_else(|e| e.into_inner());
                 st.set_toast("Không tải được bản cập nhật (kiểm tra mạng)", false);
-                if let Some(ref c) = *repaint_ctx.lock().unwrap() {
+                if let Some(ref c) = *repaint_ctx.lock().unwrap_or_else(|e| e.into_inner()) {
                     c.request_repaint();
                 }
             }
         }
     });
+    true
 }
 
 #[cfg(test)]

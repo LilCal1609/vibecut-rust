@@ -2,7 +2,7 @@ use crate::fonts::{FontEngine, TEXT_EFFECTS};
 use crate::media::{
     adb_list_phone_videos, adb_pull_phone_video, compute_wav_peaks, detect_beats_from_media, ensure_cached_wav,
     hidden_cmd, list_available_drives, probe_media, render_preview_frame_png, render_preview_frame_png_bytes,
-    spawn_export_job, spawn_self_update, VIDEO_FILTERS,
+    self_update_status, spawn_export_job, spawn_self_update, VIDEO_FILTERS,
 };
 use crate::model::{
     apply_camera_preset, aspect_dims, default_token, export_srt, parse_srt_or_lrc, uid, upsert_camera_keyframe,
@@ -505,9 +505,18 @@ pub fn handle_ipc_request(
             }
             (200, json!({ "ok": true }))
         }
+        ("GET", "/api/update/status") => {
+            let (updating, status) = self_update_status();
+            (200, json!({ "ok": true, "updating": updating, "status": status }))
+        }
         ("POST", "/api/self-update") => {
-            spawn_self_update(Arc::clone(store), Arc::clone(repaint_ctx));
-            (202, json!({ "ok": true }))
+            let started = spawn_self_update(Arc::clone(store), Arc::clone(repaint_ctx));
+            let (updating, status) = self_update_status();
+            if started {
+                (202, json!({ "ok": true, "updating": updating, "status": status }))
+            } else {
+                (200, json!({ "ok": false, "updating": updating, "error": "Đang tải bản cập nhật rồi, vui lòng đợi..." }))
+            }
         }
         ("POST", "/api/project/load") => {
             let id = body.get("id").and_then(|v| v.as_str()).unwrap_or("");
