@@ -1,8 +1,8 @@
 use crate::fonts::{FontEngine, TEXT_EFFECTS};
 use crate::media::{
     adb_list_phone_videos, adb_pull_phone_video, compute_wav_peaks, detect_beats_from_media, ensure_cached_wav,
-    hidden_cmd, list_available_drives, probe_media, render_preview_frame_png, render_preview_frame_png_bytes,
-    self_update_status, spawn_export_job, spawn_self_update, VIDEO_FILTERS,
+    ensure_web_preview_mp4, hidden_cmd, list_available_drives, probe_media, render_preview_frame_png,
+    render_preview_frame_png_bytes, self_update_status, spawn_export_job, spawn_self_update, VIDEO_FILTERS,
 };
 use crate::model::{
     apply_camera_preset, aspect_dims, default_token, export_srt, parse_srt_or_lrc, uid, upsert_camera_keyframe,
@@ -12,11 +12,48 @@ use serde_json::{json, Value};
 use std::fs::{self, File};
 use std::io::{self, BufRead, Read, Seek, SeekFrom, Write};
 use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Mutex};
 use std::thread;
+use std::time::{SystemTime, UNIX_EPOCH};
 
 pub const LIVE_API_PORT: u16 = 4319;
 const MAX_JSON_BODY: u64 = 8 * 1024 * 1024;
+
+static LAST_PING_MS: AtomicU64 = AtomicU64::new(0);
+static CLOSED_AT_MS: AtomicU64 = AtomicU64::new(0);
+
+fn now_ms() -> u64 {
+    SystemTime::now().duration_since(UNIX_EPOCH).map(|d| d.as_millis() as u64).unwrap_or(0)
+}
+
+pub fn record_ping() {
+    LAST_PING_MS.store(now_ms(), Ordering::Relaxed);
+    CLOSED_AT_MS.store(0, Ordering::Relaxed);
+}
+
+pub fn record_window_closed() {
+    CLOSED_AT_MS.store(now_ms(), Ordering::Relaxed);
+}
+
+/// Returns true once the hybrid app window has cleanly closed (and stayed closed for >=2s, not an F5 reload)
+/// OR if no heartbeat has been seen for 18s after a client previously connected.
+pub fn should_exit_window_closed(started_ms: u64) -> bool {
+    let now = now_ms();
+    let closed = CLOSED_AT_MS.load(Ordering::Relaxed);
+    let ping = LAST_PING_MS.load(Ordering::Relaxed);
+    if closed > 0 && closed >= ping && now.saturating_sub(closed) >= 2200 {
+        return true;
+    }
+    if ping > 0 && now.saturating_sub(ping) >= 18_000 {
+        return true;
+    }
+    // If browser never connected within 35s of startup, stop cleanly
+    if ping == 0 && now.saturating_sub(started_ms) >= 35_000 {
+        return true;
+    }
+    false
+}
 
 const WEB_HTML: &str = include_str!("../ui_web/index.html");
 const WEB_CSS: &str = include_str!("../ui_web/app.css");
@@ -37,6 +74,22 @@ pub fn start_live_ipc_server(
         .ok()?;
     let port = server.server_addr().to_ip().map(|a| a.port()).unwrap_or(LIVE_API_PORT);
     let fonts_shared = Arc::new(Mutex::new(FontEngine::new(&builtin_fonts_dir, &svn_fonts_dir)));
+
+    // Pre-warm H.264 browser preview proxies for any HEVC/non-H.264 clips in the active project
+    {
+        let warm_media: Vec<(String, String, String)> = {
+            let st = store.lock().unwrap_or_else(|e| e.into_inner());
+            st.project.media.iter().map(|m| (m.id.clone(), m.path.clone(), m.kind.clone())).collect()
+        };
+        let warm_cache = cache_dir.clone();
+        thread::spawn(move || {
+            for (id, path, kind) in warm_media {
+                if kind != "audio" {
+                    let _ = ensure_web_preview_mp4(&warm_cache, &id, &path, &kind);
+                }
+            }
+        });
+    }
 
     thread::spawn(move || {
         for req in server.incoming_requests() {
@@ -205,15 +258,16 @@ fn serve_http_request(
             _ => {}
         }
 
-        // 2. Secure Project Media Streaming (strict lookup by media_id only — zero arbitrary path reads!)
+        // 2. Secure Project Media Streaming (auto-serves H.264 proxy for HEVC TikTok clips so <video> never shows black!)
         if let Some(raw_id) = path.strip_prefix("/api/media/") {
             let mid = percent_decode(raw_id);
-            let media_path = {
+            let media_info = {
                 let st = store.lock().unwrap_or_else(|e| e.into_inner());
-                st.project.media.iter().find(|m| m.id == mid).map(|m| PathBuf::from(&m.path))
+                st.project.media.iter().find(|m| m.id == mid).map(|m| (m.path.clone(), m.kind.clone()))
             };
-            if let Some(mp) = media_path {
-                return serve_media_range(req, &mp);
+            if let Some((mp, kind)) = media_info {
+                let playable = ensure_web_preview_mp4(cache_dir, &mid, &mp, &kind);
+                return serve_media_range(req, &playable);
             }
             return send_text(req, 404, "application/json", r#"{"ok":false,"error":"Media ID not in project"}"#);
         }
@@ -295,6 +349,14 @@ pub fn handle_ipc_request(
     let path = url.split('?').next().unwrap_or(url);
     match (method, path) {
         ("GET", "/api/health") => (200, json!({ "ok": true, "app": "VibeCut Hybrid Studio", "port": LIVE_API_PORT })),
+        ("POST", "/api/ping") => {
+            record_ping();
+            (200, json!({ "ok": true }))
+        }
+        ("POST", "/api/window-closed") => {
+            record_window_closed();
+            (200, json!({ "ok": true }))
+        }
         ("GET", "/api/project") => {
             let st = store.lock().unwrap_or_else(|e| e.into_inner());
             (200, json!({ "ok": true, "project": st.project, "revision": st.revision }))

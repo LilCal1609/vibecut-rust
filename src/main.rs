@@ -8,10 +8,11 @@ mod ui;
 
 use crate::model::{find_existing_path, ProjectStore};
 use crate::ui::VibeCutApp;
+use std::net::{SocketAddr, TcpStream};
 use std::path::{Path, PathBuf};
 use std::process::Command;
 use std::sync::{Arc, Mutex};
-use std::time::{Duration, Instant};
+use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 fn resolve_paths() -> (PathBuf, PathBuf, PathBuf, PathBuf, PathBuf, PathBuf) {
     let user = std::env::var("USERPROFILE").unwrap_or_else(|_| ".".into());
@@ -68,30 +69,56 @@ fn find_edge_app_browser() -> Option<PathBuf> {
     None
 }
 
-fn launch_hybrid_app_window(port: u16, cache_dir: &Path) -> bool {
+fn is_local_vibecut_running(port: u16) -> bool {
+    let Ok(addr) = format!("127.0.0.1:{}", port).parse::<SocketAddr>() else {
+        return false;
+    };
+    TcpStream::connect_timeout(&addr, Duration::from_millis(120)).is_ok()
+}
+
+fn spawn_edge_app_window(port: u16, cache_dir: &Path) -> bool {
     let Some(browser) = find_edge_app_browser() else {
         return false;
     };
     let profile_dir = cache_dir.join("web_app_profile");
     let _ = std::fs::create_dir_all(&profile_dir);
+    // Sentinel file tells Chromium/Edge that first-run onboarding is done so it NEVER opens a 2nd welcome tab!
+    let first_run = profile_dir.join("First Run");
+    if !first_run.exists() {
+        let _ = std::fs::write(&first_run, b"");
+    }
     let url = format!("http://127.0.0.1:{}/", port);
-    let started = Instant::now();
-    let Ok(mut child) = Command::new(&browser)
+    Command::new(&browser)
         .args([
             &format!("--app={}", url),
             &format!("--user-data-dir={}", profile_dir.to_string_lossy()),
             "--window-size=1440,900",
             "--no-first-run",
             "--no-default-browser-check",
+            "--disable-session-crashed-bubble",
+            "--disable-background-mode",
+            "--disable-sync",
+            "--disable-extensions",
             "--disable-features=msEdgeSidebarV2",
         ])
         .spawn()
-    else {
+        .is_ok()
+}
+
+fn launch_hybrid_app_window(port: u16, cache_dir: &Path) -> bool {
+    if !spawn_edge_app_window(port, cache_dir) {
         return false;
-    };
-    let _ = child.wait();
-    // If Edge handed off to an already-open profile immediately (<1.5s), fall back only if failed
-    started.elapsed() >= Duration::from_millis(800)
+    }
+    // Keep VibeCut's Rust HTTP/GPU server alive cleanly using UI heartbeat + beforeunload signal,
+    // instead of Edge child.wait() (which returns immediately when Edge hands off to its broker process!).
+    let started_ms = SystemTime::now().duration_since(UNIX_EPOCH).map(|d| d.as_millis() as u64).unwrap_or(0);
+    loop {
+        std::thread::sleep(Duration::from_millis(400));
+        if mcp::should_exit_window_closed(started_ms) {
+            break;
+        }
+    }
+    true
 }
 
 fn main() -> eframe::Result<()> {
@@ -122,6 +149,14 @@ fn main() -> eframe::Result<()> {
         }
     }
 
+    // Single-instance check: if VibeCut Hybrid Server is already live on 4319, just open its window instead of spawning a duplicate!
+    let force_egui = args.iter().any(|a| a == "--native-egui");
+    let server_only = args.iter().any(|a| a == "--server-only");
+    if !force_egui && !server_only && is_local_vibecut_running(mcp::LIVE_API_PORT) {
+        let _ = spawn_edge_app_window(mcp::LIVE_API_PORT, &cache_dir);
+        return Ok(());
+    }
+
     let store = Arc::new(Mutex::new(ProjectStore::new(projects_dir, exports_dir)));
     let repaint_ctx: Arc<Mutex<Option<egui::Context>>> = Arc::new(Mutex::new(None));
 
@@ -137,14 +172,13 @@ fn main() -> eframe::Result<()> {
     .unwrap_or(mcp::LIVE_API_PORT);
 
     // Headless server mode (`VibeCut.exe --server-only`)
-    if args.iter().any(|a| a == "--server-only") {
+    if server_only {
         loop {
             std::thread::sleep(Duration::from_secs(60));
         }
     }
 
     // Default Hybrid Desktop App Window (Rust GPU Engine + HTML5/SVG/Canvas Dual-Mode CapCut/Alight Motion UI)
-    let force_egui = args.iter().any(|a| a == "--native-egui");
     if !force_egui && launch_hybrid_app_window(port, &cache_dir) {
         return Ok(());
     }

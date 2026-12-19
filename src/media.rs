@@ -1263,6 +1263,76 @@ fn find_wav_data_chunk_bytes(bytes: &[u8]) -> Option<(usize, usize)> {
     None
 }
 
+static WEB_PROXY_CACHE: OnceLock<Mutex<HashMap<String, PathBuf>>> = OnceLock::new();
+
+fn probe_video_codec(path: &str) -> String {
+    let fp = ffprobe_bin();
+    hidden_cmd(&fp)
+        .args([
+            "-v", "error",
+            "-select_streams", "v:0",
+            "-show_entries", "stream=codec_name",
+            "-of", "csv=p=0",
+            path,
+        ])
+        .output()
+        .map(|o| String::from_utf8_lossy(&o.stdout).trim().to_lowercase())
+        .unwrap_or_default()
+}
+
+/// Ensure a browser-compatible H.264 yuv420p MP4 exists for live HTML5 <video> preview.
+/// H.264 MP4 files are served zero-copy; HEVC/H.265 (e.g. TikTok clips) & MOV/MKV are transparently transcoded once into cache/.
+pub fn ensure_web_preview_mp4(cache_dir: &Path, media_id: &str, media_path: &str, kind: &str) -> PathBuf {
+    let orig = PathBuf::from(media_path);
+    if kind == "audio" || !orig.exists() {
+        return orig;
+    }
+    let cache = WEB_PROXY_CACHE.get_or_init(|| Mutex::new(HashMap::new()));
+    if let Some(hit) = cache.lock().unwrap_or_else(|e| e.into_inner()).get(media_id).cloned() {
+        if hit.exists() {
+            return hit;
+        }
+    }
+    let ext = orig.extension().and_then(|s| s.to_str()).unwrap_or("").to_lowercase();
+    let codec = probe_video_codec(media_path);
+    if ext == "mp4" && codec == "h264" {
+        cache.lock().unwrap_or_else(|e| e.into_inner()).insert(media_id.to_string(), orig.clone());
+        return orig;
+    }
+
+    let _ = fs::create_dir_all(cache_dir);
+    let safe: String = media_id.chars().map(|c| if c.is_ascii_alphanumeric() || c == '_' || c == '-' { c } else { '_' }).collect();
+    let proxy = cache_dir.join(format!("proxy_{}.mp4", safe));
+    if !proxy.exists() || fs::metadata(&proxy).map(|m| m.len()).unwrap_or(0) < 1024 {
+        let tmp = cache_dir.join(format!("proxy_{}.tmp.mp4", safe));
+        let ff = ffmpeg_bin();
+        let ok = hidden_cmd(&ff)
+            .args([
+                "-loglevel", "error", "-y",
+                "-i", media_path,
+                "-c:v", "libx264", "-preset", "ultrafast", "-crf", "23",
+                "-pix_fmt", "yuv420p",
+                "-vf", "scale='min(1280,iw)':-2",
+                "-an",
+                "-movflags", "+faststart",
+                tmp.to_str().unwrap_or("proxy.tmp.mp4"),
+            ])
+            .stdout(Stdio::null())
+            .stderr(Stdio::null())
+            .status()
+            .map(|s| s.success())
+            .unwrap_or(false);
+        if ok && tmp.exists() {
+            let _ = fs::rename(&tmp, &proxy);
+        } else {
+            let _ = fs::remove_file(&tmp);
+        }
+    }
+    let chosen = if proxy.exists() { proxy } else { orig };
+    cache.lock().unwrap_or_else(|e| e.into_inner()).insert(media_id.to_string(), chosen.clone());
+    chosen
+}
+
 pub fn ensure_cached_wav(cache_dir: &Path, media_id: &str, media_path: &str) -> Option<PathBuf> {
     let _ = fs::create_dir_all(cache_dir);
     let safe: String = media_id.chars().map(|c| if c.is_ascii_alphanumeric() || c == '_' || c == '-' { c } else { '_' }).collect();
@@ -2395,5 +2465,18 @@ mod tests {
         let before = dst.clone();
         apply_camera_layer_rgba(&mut dst, &lyric, w, h, &cam, 1.18, 1.0, true);
         assert_ne!(dst, before, "parallax lyric layer must composite over transformed video");
+
+        // Verify HEVC video proxy conversion produces browser-playable H.264 if sample TikTok clip exists
+        let user = std::env::var("USERPROFILE").unwrap_or_else(|_| ".".into());
+        let sample_hevc = PathBuf::from(&user)
+            .join(".gemini").join("antigravity").join("scratch").join("lyrics-capcut").join("clips")
+            .join("GTok-B32266DA-AC66-42BF-872D-E0395B39B1A4.mp4");
+        if sample_hevc.exists() {
+            let tmp_cache = std::env::temp_dir().join(format!("vibecut_proxy_test_{}", crate::model::uid("p")));
+            let proxy = ensure_web_preview_mp4(&tmp_cache, "test_hevc_1", sample_hevc.to_str().unwrap(), "video");
+            assert!(proxy.exists(), "proxy mp4 must exist");
+            assert_eq!(probe_video_codec(proxy.to_str().unwrap()), "h264", "HEVC clip must be transcoded to H.264 for HTML5 preview");
+            let _ = fs::remove_dir_all(&tmp_cache);
+        }
     }
 }

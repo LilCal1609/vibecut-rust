@@ -1107,6 +1107,7 @@
       if (state.currentVideoMediaId !== topV.mediaId) {
         state.currentVideoMediaId = topV.mediaId;
         vidEl.src = `/api/media/${encodeURIComponent(topV.mediaId)}`;
+        vidEl.load();
       }
       vidEl.style.opacity = '1';
       vidEl.style.filter = videoFilterCss(topV);
@@ -1115,8 +1116,11 @@
         : topV.reverse
           ? Math.max(0, (topV.inPoint || 0) + (topV.duration - (t - topV.start)) * (topV.speed || 1))
           : Math.max(0, (topV.inPoint || 0) + (t - topV.start) * (topV.speed || 1));
+      vidEl.dataset.targetTime = String(srcT);
       if (!state.playing || Math.abs((vidEl.currentTime || 0) - srcT) > 0.22) {
-        try { if (vidEl.readyState >= 1) vidEl.currentTime = srcT; } catch (_) {}
+        try {
+          if (vidEl.readyState >= 1) vidEl.currentTime = Math.max(0.01, srcT);
+        } catch (_) {}
       }
       vidEl.playbackRate = clamp(topV.speed || 1, 0.25, 3);
       if (state.playing && !topV.freeze && !topV.reverse) {
@@ -1950,6 +1954,29 @@
         if (e.key === 'ArrowLeft') nudgeCamera(-state.camStep, 0);
         if (e.key === 'ArrowRight') nudgeCamera(state.camStep, 0);
       }
+    });
+
+    // Force-paint the first video frame immediately once metadata loads (prevents blank frame at t=0!)
+    const vidEl = $('preview-video');
+    vidEl.addEventListener('loadedmetadata', () => {
+      const target = parseFloat(vidEl.dataset.targetTime || '0.01');
+      try { vidEl.currentTime = Math.max(0.01, target); } catch (_) {}
+    });
+    vidEl.addEventListener('loadeddata', () => {
+      if (!state.playing) {
+        const target = parseFloat(vidEl.dataset.targetTime || '0.01');
+        try {
+          if (Math.abs((vidEl.currentTime || 0) - target) > 0.08) vidEl.currentTime = Math.max(0.01, target);
+        } catch (_) {}
+      }
+    });
+
+    // Heartbeat & clean window-close lifecycle so VibeCut.exe stays alive while open and exits cleanly when closed!
+    const sendPing = () => fetch('/api/ping', { method: 'POST', keepalive: true }).catch(() => {});
+    sendPing();
+    setInterval(sendPing, 2000);
+    window.addEventListener('beforeunload', () => {
+      navigator.sendBeacon?.('/api/window-closed', '{}');
     });
 
     window.addEventListener('resize', layoutStageCanvas);
