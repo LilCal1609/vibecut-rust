@@ -220,6 +220,10 @@ impl FontEngine {
             .unwrap_or(id)
     }
 
+    pub fn font_path(&self, id: &str) -> Option<&PathBuf> {
+        self.paths.get(id).or_else(|| self.paths.get("sans"))
+    }
+
     fn ensure_loaded(&mut self, id: &str) -> String {
         let target = if self.paths.contains_key(id) { id.to_string() } else { "sans".to_string() };
         if !self.cache.contains_key(&target) {

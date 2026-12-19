@@ -1,5 +1,5 @@
 use crate::fonts::FontEngine;
-use crate::model::{eval_keyframes, preview_dims, ExportProgress, MediaItem, Project, ProjectStore, VideoClip};
+use crate::model::{eval_camera, eval_keyframes, preview_dims, EvalCamera, ExportProgress, MediaItem, Project, ProjectStore, VideoClip};
 use rodio::{OutputStream, OutputStreamHandle, Sink};
 use std::collections::HashMap;
 use std::fs::{self, File};
@@ -177,24 +177,50 @@ pub fn hidden_cmd(program: &str) -> Command {
     cmd
 }
 
-pub fn ffmpeg_bin() -> String {
-    if hidden_cmd("ffmpeg").arg("-version").stdout(Stdio::null()).stderr(Stdio::null()).status().is_ok() {
-        return "ffmpeg".into();
+fn find_winget_ffmpeg_tool(exe_name: &str) -> Option<String> {
+    let local_app = std::env::var("LOCALAPPDATA").ok()?;
+    let pkg_root = PathBuf::from(local_app).join("Microsoft").join("WinGet").join("Packages");
+    let entries = fs::read_dir(pkg_root).ok()?;
+    for entry in entries.flatten() {
+        let name = entry.file_name();
+        if !name.to_string_lossy().starts_with("Gyan.FFmpeg") {
+            continue;
+        }
+        if let Ok(sub) = fs::read_dir(entry.path()) {
+            for s in sub.flatten() {
+                let cand = s.path().join("bin").join(exe_name);
+                if cand.exists() {
+                    return Some(cand.to_string_lossy().to_string());
+                }
+            }
+        }
     }
-    let fallback = r"C:\Users\ACER\AppData\Local\Microsoft\WinGet\Packages\Gyan.FFmpeg_Microsoft.Winget.Source_8wekyb3d8bbwe\ffmpeg-9.0.2-full_build\bin\ffmpeg.exe";
-    if Path::new(fallback).exists() { fallback.into() } else { "ffmpeg".into() }
+    None
+}
+
+static FFMPEG_PATH: OnceLock<String> = OnceLock::new();
+static FFPROBE_PATH: OnceLock<String> = OnceLock::new();
+
+pub fn ffmpeg_bin() -> String {
+    FFMPEG_PATH.get_or_init(|| {
+        if hidden_cmd("ffmpeg").arg("-version").stdout(Stdio::null()).stderr(Stdio::null()).status().is_ok() {
+            return "ffmpeg".into();
+        }
+        find_winget_ffmpeg_tool("ffmpeg.exe").unwrap_or_else(|| "ffmpeg".into())
+    }).clone()
 }
 
 pub fn ffprobe_bin() -> String {
-    if hidden_cmd("ffprobe").arg("-version").stdout(Stdio::null()).stderr(Stdio::null()).status().is_ok() {
-        return "ffprobe".into();
-    }
-    let fallback = r"C:\Users\ACER\AppData\Local\Microsoft\WinGet\Packages\Gyan.FFmpeg_Microsoft.Winget.Source_8wekyb3d8bbwe\ffmpeg-9.0.2-full_build\bin\ffprobe.exe";
-    if Path::new(fallback).exists() { fallback.into() } else { "ffprobe".into() }
+    FFPROBE_PATH.get_or_init(|| {
+        if hidden_cmd("ffprobe").arg("-version").stdout(Stdio::null()).stderr(Stdio::null()).status().is_ok() {
+            return "ffprobe".into();
+        }
+        find_winget_ffmpeg_tool("ffprobe.exe").unwrap_or_else(|| "ffprobe".into())
+    }).clone()
 }
 
 pub fn adb_bin() -> PathBuf {
-    let user = std::env::var("USERPROFILE").unwrap_or_else(|_| r"C:\Users\ACER".into());
+    let user = std::env::var("USERPROFILE").unwrap_or_else(|_| ".".into());
     PathBuf::from(user).join(".local").join("platform-tools").join("adb.exe")
 }
 
@@ -1237,7 +1263,34 @@ fn find_wav_data_chunk_bytes(bytes: &[u8]) -> Option<(usize, usize)> {
     None
 }
 
-fn compute_wav_peaks(wav_path: &Path, bars: usize) -> Vec<f32> {
+pub fn ensure_cached_wav(cache_dir: &Path, media_id: &str, media_path: &str) -> Option<PathBuf> {
+    let _ = fs::create_dir_all(cache_dir);
+    let safe: String = media_id.chars().map(|c| if c.is_ascii_alphanumeric() || c == '_' || c == '-' { c } else { '_' }).collect();
+    let wav_out = cache_dir.join(format!("audio_{}.wav", safe));
+    if !wav_out.exists() {
+        let ff = ffmpeg_bin();
+        let _ = hidden_cmd(&ff)
+            .args([
+                "-loglevel", "error", "-y",
+                "-i", media_path,
+                "-vn", "-ac", "2", "-ar", "44100", "-f", "wav",
+                wav_out.to_str()?,
+            ])
+            .stdout(Stdio::null())
+            .stderr(Stdio::null())
+            .status();
+    }
+    if wav_out.exists() { Some(wav_out) } else { None }
+}
+
+pub fn detect_beats_from_media(cache_dir: &Path, media_id: &str, media_path: &str, clip_start: f64, in_point: f64, clip_dur: f64) -> Option<Vec<f64>> {
+    let wav = ensure_cached_wav(cache_dir, media_id, media_path)?;
+    let bytes = fs::read(&wav).ok()?;
+    let (off, len) = find_wav_data_chunk_bytes(&bytes)?;
+    Some(detect_beats_in_pcm(&bytes[off..off + len], 44100, in_point, clip_start, clip_dur))
+}
+
+pub fn compute_wav_peaks(wav_path: &Path, bars: usize) -> Vec<f32> {
     let Ok(bytes) = fs::read(wav_path) else { return vec![0.2; bars]; };
     let Some((off, len)) = find_wav_data_chunk_bytes(&bytes) else {
         return vec![0.2; bars];
@@ -1289,10 +1342,213 @@ fn media_has_audio(ffprobe: &str, path: &str) -> bool {
         .unwrap_or(false)
 }
 
-/// Render a single full-composite preview PNG (video + FX + kinetic lyrics) natively in Rust!
-pub fn render_preview_frame_png(project: &Project, fonts: &mut FontEngine, time: f64, out_png: &Path) -> Result<(), String> {
-    let w = project.settings.width as usize;
-    let h = project.settings.height as usize;
+#[inline]
+fn mirror_coord(mut v: f32, max_idx: f32) -> f32 {
+    if max_idx <= 0.0 {
+        return 0.0;
+    }
+    let period = max_idx * 2.0;
+    v = v.rem_euclid(period);
+    if v > max_idx {
+        period - v
+    } else {
+        v
+    }
+}
+
+#[inline]
+fn sample_bilinear_rgba(src: &[u8], w: usize, h: usize, sx: f32, sy: f32, edge_mirror: bool, check_alpha_fast: bool) -> [f32; 4] {
+    let max_x = (w - 1) as f32;
+    let max_y = (h - 1) as f32;
+    let (fx_coord, fy_coord) = if sx >= 0.0 && sx <= max_x && sy >= 0.0 && sy <= max_y {
+        (sx, sy)
+    } else if edge_mirror {
+        (mirror_coord(sx, max_x), mirror_coord(sy, max_y))
+    } else {
+        return [0.0, 0.0, 0.0, 0.0];
+    };
+    let x0 = (fx_coord as usize).min(w - 1);
+    let y0 = (fy_coord as usize).min(h - 1);
+    let x1 = (x0 + 1).min(w - 1);
+    let y1 = (y0 + 1).min(h - 1);
+    let i00 = (y0 * w + x0) * 4;
+    let i10 = (y0 * w + x1) * 4;
+    let i01 = (y1 * w + x0) * 4;
+    let i11 = (y1 * w + x1) * 4;
+    if check_alpha_fast && (src[i00 + 3] | src[i10 + 3] | src[i01 + 3] | src[i11 + 3]) == 0 {
+        return [0.0, 0.0, 0.0, 0.0];
+    }
+    let tx = fx_coord - x0 as f32;
+    let ty = fy_coord - y0 as f32;
+    let w00 = (1.0 - tx) * (1.0 - ty);
+    let w10 = tx * (1.0 - ty);
+    let w01 = (1.0 - tx) * ty;
+    let w11 = tx * ty;
+    let mut out = [0.0_f32; 4];
+    for c in 0..4 {
+        out[c] = src[i00 + c] as f32 * w00
+            + src[i10 + c] as f32 * w10
+            + src[i01 + c] as f32 * w01
+            + src[i11 + c] as f32 * w11;
+    }
+    out
+}
+
+/// Apply Alight Motion 2.5D Virtual Camera transform (Pan X/Y, Zoom In/Out, Roll, Mirror Tiles, Velocity Motion Blur).
+/// When `composite_over` is false, overwrites `dst` (used for base video layer); when true, alpha-blends over `dst` (used for parallax lyrics layer).
+#[allow(clippy::too_many_arguments)]
+pub fn apply_camera_layer_rgba(
+    dst: &mut [u8],
+    src: &[u8],
+    w: usize,
+    h: usize,
+    cam: &EvalCamera,
+    depth_mult: f64,
+    res_scale: f32,
+    composite_over: bool,
+) {
+    if w < 2 || h < 2 || !cam.active {
+        return;
+    }
+    let dm = depth_mult.clamp(0.35, 1.8);
+    let rot_dm = dm.clamp(0.45, 1.45);
+    let cx = w as f32 * 0.5;
+    let cy = h as f32 * 0.5;
+    let edge_mirror = !composite_over && cam.edge_mirror;
+
+    // Velocity-driven adaptive multi-sample Motion Blur (3 samples keeps GPU export fast & silky)
+    let speed_score = (cam.vx.abs() + cam.vy.abs()) * 0.008 + cam.vzoom.abs() * 2.5 + cam.vrot.abs() * 0.05;
+    let shutter = cam.motion_blur * 0.022;
+    let samples: usize = if cam.motion_blur > 0.03 && speed_score > 0.30 { 3 } else { 1 };
+
+    struct CamPose {
+        inv_s: f32,
+        cos_a: f32,
+        sin_a: f32,
+        tx: f32,
+        ty: f32,
+    }
+    let mut poses = Vec::with_capacity(samples);
+    for si in 0..samples {
+        let dt = if samples == 1 {
+            0.0
+        } else {
+            ((si as f64 / (samples - 1) as f64) - 0.5) * shutter
+        };
+        let x = cam.x + cam.vx * dt;
+        let y = cam.y + cam.vy * dt;
+        let z = (cam.zoom + cam.vzoom * dt).clamp(0.25, 4.5);
+        let r = cam.rotation + cam.vrot * dt;
+        let eff_scale = (1.0 + (z - 1.0) * dm).clamp(0.25, 5.0) as f32;
+        let rad = (-r * rot_dm).to_radians() as f32;
+        poses.push(CamPose {
+            inv_s: 1.0 / eff_scale,
+            cos_a: rad.cos(),
+            sin_a: rad.sin(),
+            tx: (x * dm) as f32 * res_scale,
+            ty: (y * dm) as f32 * res_scale,
+        });
+    }
+    let inv_n = 1.0 / (poses.len() as f32);
+    let row_bytes = w * 4;
+    let threads = thread::available_parallelism().map(|n| n.get()).unwrap_or(4).clamp(1, 12);
+    let rows_per_chunk = (h + threads - 1) / threads;
+
+    thread::scope(|sc| {
+        for (chunk_idx, dst_chunk) in dst.chunks_mut(rows_per_chunk * row_bytes).enumerate() {
+            let y_start = chunk_idx * rows_per_chunk;
+            let poses_ref = &poses;
+            sc.spawn(move || {
+                let chunk_rows = dst_chunk.len() / row_bytes;
+                for ly in 0..chunk_rows {
+                    let y = y_start + ly;
+                    let dy = y as f32 - cy;
+                    let row_off = ly * row_bytes;
+                    for x in 0..w {
+                        let dx = x as f32 - cx;
+                        let mut acc = [0.0_f32; 4];
+                        for p in poses_ref {
+                            let ux = (dx * p.cos_a + dy * p.sin_a) * p.inv_s + cx + p.tx;
+                            let uy = (-dx * p.sin_a + dy * p.cos_a) * p.inv_s + cy + p.ty;
+                            let s = sample_bilinear_rgba(src, w, h, ux, uy, edge_mirror, composite_over);
+                            if composite_over {
+                                if s[3] > 0.0 {
+                                    let a = s[3] / 255.0;
+                                    acc[0] += s[0] * a;
+                                    acc[1] += s[1] * a;
+                                    acc[2] += s[2] * a;
+                                    acc[3] += s[3];
+                                }
+                            } else {
+                                acc[0] += s[0];
+                                acc[1] += s[1];
+                                acc[2] += s[2];
+                                acc[3] += s[3];
+                            }
+                        }
+                        let o = row_off + x * 4;
+                        if composite_over {
+                            let sa = (acc[3] * inv_n / 255.0).clamp(0.0, 1.0);
+                            if sa > 0.004 {
+                                let sr = (acc[0] * inv_n / sa).clamp(0.0, 255.0);
+                                let sg = (acc[1] * inv_n / sa).clamp(0.0, 255.0);
+                                let sb = (acc[2] * inv_n / sa).clamp(0.0, 255.0);
+                                let inv = 1.0 - sa;
+                                dst_chunk[o] = (dst_chunk[o] as f32 * inv + sr * sa).clamp(0.0, 255.0) as u8;
+                                dst_chunk[o + 1] = (dst_chunk[o + 1] as f32 * inv + sg * sa).clamp(0.0, 255.0) as u8;
+                                dst_chunk[o + 2] = (dst_chunk[o + 2] as f32 * inv + sb * sa).clamp(0.0, 255.0) as u8;
+                                dst_chunk[o + 3] = 255;
+                            }
+                        } else {
+                            dst_chunk[o] = (acc[0] * inv_n).clamp(0.0, 255.0) as u8;
+                            dst_chunk[o + 1] = (acc[1] * inv_n).clamp(0.0, 255.0) as u8;
+                            dst_chunk[o + 2] = (acc[2] * inv_n).clamp(0.0, 255.0) as u8;
+                            dst_chunk[o + 3] = 255;
+                        }
+                    }
+                }
+            });
+        }
+    });
+}
+
+/// Apply 2.5D Camera (with separate Video Z-depth and Lyrics Z-depth parallax) + render Lyrics cleanly.
+pub fn composite_camera_and_lyrics(
+    frame_buf: &mut [u8],
+    w: usize,
+    h: usize,
+    res_scale: f32,
+    project: &Project,
+    fonts: &mut FontEngine,
+    time: f64,
+) {
+    let cam = eval_camera(&project.camera, time);
+    if !cam.active {
+        fonts.render_lyrics_onto(&project.lyrics_track, time, w, h, res_scale, frame_buf);
+        return;
+    }
+    let video_depth = 1.0 - 0.22 * cam.parallax_depth;
+    let text_depth = 1.0 + 0.35 * cam.parallax_depth;
+
+    let video_src = frame_buf.to_vec();
+    apply_camera_layer_rgba(frame_buf, &video_src, w, h, &cam, video_depth, res_scale, false);
+
+    let has_active_lyrics = project.lyrics_track.iter().any(|c| time >= c.start && time < c.start + c.duration);
+    if has_active_lyrics {
+        let mut lyric_layer = vec![0u8; w * h * 4];
+        fonts.render_lyrics_onto(&project.lyrics_track, time, w, h, res_scale, &mut lyric_layer);
+        apply_camera_layer_rgba(frame_buf, &lyric_layer, w, h, &cam, text_depth, res_scale, true);
+    }
+}
+
+/// Render a single full-composite preview PNG bytes (video + FX + 2.5D Camera + kinetic lyrics) natively in Rust!
+pub fn render_preview_frame_png_bytes(project: &Project, fonts: &mut FontEngine, time: f64, preview_only: bool) -> Result<Vec<u8>, String> {
+    let (w, h) = if preview_only {
+        let (pw, ph) = preview_dims(project.settings.width, project.settings.height);
+        (pw as usize, ph as usize)
+    } else {
+        (project.settings.width as usize, project.settings.height as usize)
+    };
     let (_, ref_h) = preview_dims(project.settings.width, project.settings.height);
     let res_scale = h as f32 / (ref_h.max(1) as f32);
     let mut rgba = vec![0u8; w * h * 4];
@@ -1317,15 +1573,23 @@ pub fn render_preview_frame_png(project: &Project, fonts: &mut FontEngine, time:
         }
     }
 
-    fonts.render_lyrics_onto(&project.lyrics_track, time, w, h, res_scale, &mut rgba);
+    composite_camera_and_lyrics(&mut rgba, w, h, res_scale, project, fonts, time);
 
-    let file = File::create(out_png).map_err(|e| e.to_string())?;
-    let mut encoder = png::Encoder::new(file, w as u32, h as u32);
-    encoder.set_color(png::ColorType::Rgba);
-    encoder.set_depth(png::BitDepth::Eight);
-    let mut writer = encoder.write_header().map_err(|e| e.to_string())?;
-    writer.write_image_data(&rgba).map_err(|e| e.to_string())?;
-    Ok(())
+    let mut out = Vec::with_capacity(w * h);
+    {
+        let mut encoder = png::Encoder::new(&mut out, w as u32, h as u32);
+        encoder.set_color(png::ColorType::Rgba);
+        encoder.set_depth(png::BitDepth::Eight);
+        let mut writer = encoder.write_header().map_err(|e| e.to_string())?;
+        writer.write_image_data(&rgba).map_err(|e| e.to_string())?;
+    }
+    Ok(out)
+}
+
+/// Render a single full-composite preview PNG (video + FX + 2.5D Camera + kinetic lyrics) natively in Rust!
+pub fn render_preview_frame_png(project: &Project, fonts: &mut FontEngine, time: f64, out_png: &Path) -> Result<(), String> {
+    let bytes = render_preview_frame_png_bytes(project, fonts, time, false)?;
+    fs::write(out_png, &bytes).map_err(|e| e.to_string())
 }
 
 /// Native Rust + FFmpeg GPU-accelerated MP4 Export (custom resolution 480p-4K, 15-120fps, 2-150Mbps, H.264/HEVC)
@@ -1353,6 +1617,7 @@ pub fn spawn_export_job(
             return Err(format!("Không tạo được thư mục xuất '{}': {}", target_dir.display(), e));
         }
         st.exports_dir = target_dir.clone();
+        st.save_exports_dir_pref();
         st.export_state = ExportProgress {
             running: true,
             progress: 0,
@@ -1541,7 +1806,7 @@ pub fn run_native_export(
         {
             apply_video_fx_rgba_opts(&mut frame_buf, w, h, top_v, t - top_v.start, res_scale, false);
         }
-        fonts.render_lyrics_onto(&proj.lyrics_track, t, w, h, res_scale, &mut frame_buf);
+        composite_camera_and_lyrics(&mut frame_buf, w, h, res_scale, proj, &mut fonts, t);
         if enc_tx.send(frame_buf).is_err() {
             break;
         }
@@ -2051,5 +2316,50 @@ mod tests {
         let hevc = build_encoder_args("hevc_nvenc", 2560, 1440, 60, 15.0, true, 10.0, None, &out);
         assert!(hevc.contains(&"-tag:v".to_string()));
         assert!(hevc.contains(&"-cq".to_string()));
+    }
+
+    #[test]
+    fn camera_25d_transform_parallax_and_motion_blur_render_cleanly() {
+        let (w, h) = (64usize, 48usize);
+        let mut src = vec![0u8; w * h * 4];
+        for y in 0..h {
+            for x in 0..w {
+                let o = (y * w + x) * 4;
+                src[o] = ((x * 4) % 255) as u8;
+                src[o + 1] = ((y * 5) % 255) as u8;
+                src[o + 2] = if x > 32 { 220 } else { 30 };
+                src[o + 3] = 255;
+            }
+        }
+        let cam = EvalCamera {
+            active: true,
+            x: 14.0,
+            y: -8.0,
+            zoom: 1.35,
+            rotation: 6.0,
+            vx: 180.0,
+            vy: -40.0,
+            vzoom: 1.2,
+            vrot: 15.0,
+            parallax_depth: 0.5,
+            motion_blur: 0.7,
+            edge_mirror: true,
+        };
+        let mut dst = vec![0u8; w * h * 4];
+        apply_camera_layer_rgba(&mut dst, &src, w, h, &cam, 0.89, 1.0, false);
+        assert_ne!(dst, src, "2.5D camera transform must visibly pan/zoom/rotate pixels");
+        assert!(dst.chunks_exact(4).all(|px| px[3] == 255), "base video layer must remain opaque");
+
+        // Alpha-composited parallax overlay (simulating lyrics floating closer in Z)
+        let mut lyric = vec![0u8; w * h * 4];
+        for y in 18..30 {
+            for x in 20..44 {
+                let o = (y * w + x) * 4;
+                lyric[o] = 255; lyric[o + 1] = 255; lyric[o + 2] = 255; lyric[o + 3] = 255;
+            }
+        }
+        let before = dst.clone();
+        apply_camera_layer_rgba(&mut dst, &lyric, w, h, &cam, 1.18, 1.0, true);
+        assert_ne!(dst, before, "parallax lyric layer must composite over transformed video");
     }
 }

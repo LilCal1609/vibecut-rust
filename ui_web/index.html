@@ -1,0 +1,395 @@
+<!DOCTYPE html>
+<html lang="vi">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>VibeCut Studio — CapCut Pro &amp; Alight Motion 2.5D</title>
+  <link rel="stylesheet" href="/app.css" />
+</head>
+<body data-mode="capcut">
+  <!-- TOP STUDIO HEADER BAR -->
+  <header class="topbar" role="banner">
+    <div class="topbar-left">
+      <button id="btn-menu" class="icon-btn" title="Dự án &amp; Tệp" aria-label="Menu dự án">
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><line x1="3" y1="6" x2="21" y2="6"/><line x1="3" y1="12" x2="21" y2="12"/><line x1="3" y1="18" x2="21" y2="18"/></svg>
+      </button>
+      <div class="brand" id="btn-open-mode-modal" role="button" tabindex="0" title="Chọn phong cách Edit (CapCut Pro / Alight Motion)">
+        <span class="brand-mark">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><polygon points="6 4 20 12 6 20 6 4"/></svg>
+        </span>
+        <span class="brand-name">VibeCut</span>
+      </div>
+      <div class="proj-pill">
+        <select id="sel-project" class="proj-select" aria-label="Chọn dự án"></select>
+        <span class="proj-meta" id="lbl-proj-meta">960×720 · 30fps</span>
+      </div>
+    </div>
+
+    <!-- PROMINENT 2-CARD STYLE SWITCHER ("tách ra 2 ô chọn phong cách edit") -->
+    <nav class="mode-switcher" aria-label="Chọn phong cách chỉnh sửa">
+      <button id="mode-capcut" class="mode-card active" data-mode="capcut" aria-pressed="true" title="Phong cách CapCut Pro: Video, Lyrics, Bộ lọc, Beat Sync">
+        <span class="mode-icon mode-icon-cc">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="4" width="18" height="16" rx="2"/><line x1="8" y1="4" x2="8" y2="20"/><line x1="16" y1="4" x2="16" y2="20"/></svg>
+        </span>
+        <span class="mode-copy">
+          <strong>CapCut Pro</strong>
+          <small>Video · Lyrics · Bộ lọc</small>
+        </span>
+      </button>
+      <button id="mode-alight" class="mode-card" data-mode="alight" aria-pressed="false" title="Phong cách Alight Motion: Camera 2.5D, Parallax, Đồ thị Bezier">
+        <span class="mode-icon mode-icon-am">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M23 7l-7 5 7 5V7z"/><rect x="1" y="5" width="15" height="14" rx="2"/></svg>
+        </span>
+        <span class="mode-copy">
+          <strong>Alight Motion</strong>
+          <small>Camera 2.5D · Bezier</small>
+        </span>
+      </button>
+    </nav>
+
+    <div class="topbar-right">
+      <button id="btn-undo" class="icon-btn" title="Hoàn tác (Ctrl+Z)" aria-label="Hoàn tác">
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M9 14L4 9l5-5"/><path d="M20 20v-7a4 4 0 0 0-4-4H4"/></svg>
+      </button>
+      <button id="btn-redo" class="icon-btn" title="Làm lại (Ctrl+Y)" aria-label="Làm lại">
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M15 14l5-5-5-5"/><path d="M4 20v-7a4 4 0 0 1 4-4h12"/></svg>
+      </button>
+      <span class="sep-v"></span>
+      <button id="btn-mode-gallery" class="ghost-btn" title="Mở bảng 2 ô chọn phong cách">
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="3" width="7" height="18" rx="1.5"/><rect x="14" y="3" width="7" height="18" rx="1.5"/></svg>
+        <span>2 Phong cách</span>
+      </button>
+      <button id="btn-open-export" class="primary-btn">
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/><polyline points="17 8 12 3 7 8"/><line x1="12" y1="3" x2="12" y2="15"/></svg>
+        <span>Xuất MP4</span>
+      </button>
+    </div>
+  </header>
+
+  <!-- MAIN WORKSPACE (3-PANE TOP + TIMELINE BOTTOM) -->
+  <main class="workspace">
+    <section class="upper-deck">
+      <!-- LEFT LIBRARY / CAMERA PRESET DECK -->
+      <aside class="left-panel" aria-label="Thư viện công cụ">
+        <div class="left-ribbon" id="left-ribbon" role="tablist">
+          <!-- Populated cleanly per active mode (CapCut Pro vs Alight Motion) -->
+        </div>
+        <div class="left-body" id="left-body">
+          <!-- Dynamic library content -->
+        </div>
+      </aside>
+
+      <!-- CENTER STAGE / PREVIEW PLAYER -->
+      <section class="stage-panel" aria-label="Khung xem trước">
+        <div class="stage-header">
+          <div class="stage-header-left">
+            <span class="stage-title" id="stage-title">Trình phát · CapCut Pro</span>
+            <span id="cam-status-chip" class="status-chip hidden">Camera 2.5D: BẬT</span>
+          </div>
+          <div class="stage-header-right">
+            <select id="sel-aspect" class="mini-select" title="Tỉ lệ khung hình" aria-label="Tỉ lệ khung hình">
+              <option value="4:3">4:3</option>
+              <option value="16:9">16:9</option>
+              <option value="9:16">9:16</option>
+              <option value="1:1">1:1</option>
+            </select>
+            <button id="btn-rust-frame" class="mini-btn" title="Render 1 khung hình chính xác 100% bằng Rust Engine để đối chiếu xuất MP4">
+              <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="3"/><path d="M2 12s4-7 10-7 10 7 10 7-4 7-10 7-10-7-10-7z"/></svg>
+              <span>Xem đúng pixel Rust</span>
+            </button>
+            <button id="btn-fullscreen" class="icon-btn sm" title="Toàn màn hình (F)" aria-label="Toàn màn hình">
+              <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><polyline points="15 3 21 3 21 9"/><polyline points="9 21 3 21 3 15"/><line x1="21" y1="3" x2="14" y2="10"/><line x1="3" y1="21" x2="10" y2="14"/></svg>
+            </button>
+          </div>
+        </div>
+
+        <div class="stage-viewport-wrap" id="stage-viewport-wrap">
+          <div class="stage-canvas" id="stage-canvas">
+            <!-- Video layer (transformed by videoDepth when Camera 2.5D is active) -->
+            <div class="layer-video" id="layer-video">
+              <video id="preview-video" playsinline muted preload="auto"></video>
+              <div class="video-vignette" id="video-vignette"></div>
+            </div>
+            <!-- Lyrics layer (transformed by textDepth for REAL 2.5D Parallax!) -->
+            <div class="layer-lyrics" id="layer-lyrics"></div>
+            <!-- Exact Rust pixel render overlay when user toggles exact preview -->
+            <img id="rust-exact-img" class="rust-exact-img hidden" alt="Khung hình render từ Rust" />
+            <!-- Alight Motion Camera 2.5D Interactive Viewfinder Overlay -->
+            <svg id="camera-overlay" class="camera-overlay hidden" viewBox="0 0 960 720" preserveAspectRatio="none">
+              <g id="cam-motion-path"></g>
+              <g id="cam-viewfinder"></g>
+            </svg>
+            <!-- Snap guides -->
+            <div class="guide-v hidden" id="guide-v"></div>
+            <div class="guide-h hidden" id="guide-h"></div>
+            <!-- Quick Floating Camera HUD in Alight Motion mode -->
+            <div class="stage-cam-hud hidden" id="stage-cam-hud">
+              <span id="hud-cam-readout">X: 0 · Y: 0 · Zoom: 1.00× · Xoay: 0°</span>
+              <span class="hud-hint">Kéo khung hình để lia Camera · Lăn chuột để Zoom</span>
+            </div>
+          </div>
+        </div>
+
+        <!-- Hidden master audio player -->
+        <audio id="preview-audio" preload="auto"></audio>
+
+        <!-- Transport controls -->
+        <div class="transport-bar">
+          <div class="transport-left">
+            <span class="timecode" id="lbl-time">00:00.00</span>
+            <span class="timecode-sep">/</span>
+            <span class="timecode dim" id="lbl-dur">00:00.00</span>
+          </div>
+          <div class="transport-center">
+            <button id="btn-to-start" class="icon-btn sm" title="Về đầu (Home)" aria-label="Về đầu">
+              <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><polygon points="19 20 9 12 19 4 19 20"/><line x1="5" y1="19" x2="5" y2="5"/></svg>
+            </button>
+            <button id="btn-prev-frame" class="icon-btn sm" title="Lùi 0.1s (,)" aria-label="Lùi một khung">
+              <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><polyline points="15 18 9 12 15 6"/></svg>
+            </button>
+            <button id="btn-play" class="play-btn" title="Phát / Tạm dừng (Space)" aria-label="Phát hoặc tạm dừng">
+              <svg id="icon-play" viewBox="0 0 24 24" fill="currentColor"><polygon points="6 4 20 12 6 20 6 4"/></svg>
+              <svg id="icon-pause" class="hidden" viewBox="0 0 24 24" fill="currentColor"><rect x="6" y="4" width="4" height="16" rx="1"/><rect x="14" y="4" width="4" height="16" rx="1"/></svg>
+            </button>
+            <button id="btn-next-frame" class="icon-btn sm" title="Tiến 0.1s (.)" aria-label="Tiến một khung">
+              <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><polyline points="9 18 15 12 9 6"/></svg>
+            </button>
+            <button id="btn-add-cam-kf-quick" class="cam-kf-pill hidden" title="Đặt mốc Camera tại đầu phát (C)">
+              <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><polygon points="12 2 22 12 12 22 2 12 12 2"/></svg>
+              <span>+ Mốc Camera (C)</span>
+            </button>
+          </div>
+          <div class="transport-right">
+            <button id="btn-mute" class="icon-btn sm" title="Bật/Tắt tiếng nghe thử" aria-label="Âm lượng">
+              <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><polygon points="11 5 6 9 2 9 2 15 6 15 11 19 11 5"/><path d="M15.54 8.46a5 5 0 0 1 0 7.07"/><path d="M19.07 4.93a10 10 0 0 1 0 14.14"/></svg>
+            </button>
+            <input id="rng-volume" type="range" min="0" max="1" step="0.05" value="0.9" class="vol-slider" aria-label="Âm lượng nghe thử" />
+          </div>
+        </div>
+      </section>
+
+      <!-- RIGHT INSPECTOR PANEL -->
+      <aside class="right-panel" aria-label="Bảng thuộc tính">
+        <div class="right-tabs" id="right-tabs" role="tablist"></div>
+        <div class="right-body" id="right-body"></div>
+      </aside>
+    </section>
+
+    <!-- BOTTOM TIMELINE DOCK -->
+    <section class="timeline-dock" aria-label="Thanh thời gian">
+      <div class="tl-toolbar">
+        <div class="tl-tools-left">
+          <button id="btn-tl-split" class="tl-btn" title="Tách đoạn tại đầu phát (S)">
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><circle cx="6" cy="6" r="3"/><circle cx="6" cy="18" r="3"/><line x1="20" y1="4" x2="8.12" y2="15.88"/><line x1="14.47" y1="14.48" x2="20" y2="20"/><line x1="8.12" y1="8.12" x2="12" y2="12"/></svg>
+            <span>Tách (S)</span>
+          </button>
+          <button id="btn-tl-dup" class="tl-btn" title="Nhân đôi đoạn (Ctrl+D)">
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><rect x="9" y="9" width="13" height="13" rx="2"/><path d="M5 15H4a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2h9a2 2 0 0 1 2 2v1"/></svg>
+            <span>Nhân đôi</span>
+          </button>
+          <button id="btn-tl-del" class="tl-btn danger" title="Xóa đoạn đang chọn (Delete)">
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><polyline points="3 6 5 6 21 6"/><path d="M19 6l-1 14a2 2 0 0 1-2 2H8a2 2 0 0 1-2-2L5 6"/></svg>
+            <span>Xóa</span>
+          </button>
+          <span class="sep-v"></span>
+          <button id="btn-tl-add-text" class="tl-btn" title="Thêm câu chữ tại đầu phát">
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><polyline points="4 7 4 4 20 4 20 7"/><line x1="9" y1="20" x2="15" y2="20"/><line x1="12" y1="4" x2="12" y2="20"/></svg>
+            <span>+ Lời mới</span>
+          </button>
+          <button id="btn-tl-marker" class="tl-btn" title="Đặt mốc Beat (M)">
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M19 21l-7-5-7 5V5a2 2 0 0 1 2-2h10a2 2 0 0 1 2 2z"/></svg>
+            <span>+ Mốc (M)</span>
+          </button>
+          <button id="btn-tl-beats" class="tl-btn" title="Tự bắt nhịp Beat từ nhạc nền">
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><polyline points="22 12 18 12 15 21 9 3 6 12 2 12"/></svg>
+            <span>Bắt Beat</span>
+          </button>
+        </div>
+
+        <div class="tl-tools-right">
+          <button id="btn-tl-snap" class="tl-btn active" title="Tự hít vào mép đoạn &amp; mốc Beat">
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M6 15V7a6 6 0 1 1 12 0v8"/><line x1="6" y1="11" x2="10" y2="11"/><line x1="14" y1="11" x2="18" y2="11"/></svg>
+            <span>Hít nam châm</span>
+          </button>
+          <span class="sep-v"></span>
+          <button id="btn-zoom-out" class="icon-btn sm" title="Thu nhỏ timeline" aria-label="Thu nhỏ timeline">−</button>
+          <input id="rng-tl-zoom" type="range" min="36" max="220" value="90" class="tl-zoom-slider" aria-label="Phóng to thu nhỏ timeline" />
+          <button id="btn-zoom-in" class="icon-btn sm" title="Phóng to timeline" aria-label="Phóng to timeline">+</button>
+        </div>
+      </div>
+
+      <div class="tl-body" id="tl-body">
+        <div class="tl-headers" id="tl-headers"></div>
+        <div class="tl-scroll" id="tl-scroll">
+          <div class="tl-canvas" id="tl-canvas">
+            <div class="tl-ruler" id="tl-ruler"></div>
+            <div class="tl-lanes" id="tl-lanes"></div>
+            <div class="tl-playhead" id="tl-playhead">
+              <div class="tl-playhead-cap"></div>
+            </div>
+          </div>
+        </div>
+      </div>
+    </section>
+  </main>
+
+  <!-- 2-CARD STYLE PICKER MODAL ("tách ra 2 ô chọn phong cách edit") -->
+  <div id="mode-modal" class="modal-backdrop hidden" role="dialog" aria-modal="true" aria-labelledby="mode-modal-title">
+    <div class="modal-card mode-modal-card">
+      <div class="modal-head">
+        <div>
+          <h2 id="mode-modal-title">Chọn phong cách chỉnh sửa</h2>
+          <p class="modal-sub">Chuyển đổi tức thì bất cứ lúc nào — cùng chung dự án, timeline và bộ xuất GPU MP4</p>
+        </div>
+        <button class="icon-btn" id="btn-close-mode-modal" aria-label="Đóng">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><line x1="18" y1="6" x2="6" y2="18"/><line x1="6" y1="6" x2="18" y2="18"/></svg>
+        </button>
+      </div>
+      <div class="mode-cards-grid">
+        <button class="hero-mode-card hero-cc" data-pick-mode="capcut">
+          <div class="hero-badge cc">Ô 1 · DESKTOP NLE</div>
+          <div class="hero-preview">
+            <svg viewBox="0 0 280 124" fill="none">
+              <rect width="280" height="124" rx="8" fill="#101014"/>
+              <rect x="10" y="10" width="66" height="62" rx="5" fill="#18181F" stroke="#282834"/>
+              <rect x="84" y="10" width="112" height="62" rx="5" fill="#0B0B0E" stroke="#00C1CD" stroke-opacity="0.5"/>
+              <text x="140" y="45" fill="#E9ECEF" font-size="11" text-anchor="middle" font-family="sans-serif" font-weight="600">Lyrics &amp; Video</text>
+              <rect x="204" y="10" width="66" height="62" rx="5" fill="#18181F" stroke="#282834"/>
+              <rect x="10" y="80" width="260" height="34" rx="5" fill="#16161C"/>
+              <rect x="18" y="86" width="84" height="10" rx="3" fill="#00C1CD" fill-opacity="0.85"/>
+              <rect x="106" y="86" width="76" height="10" rx="3" fill="#00C1CD" fill-opacity="0.55"/>
+              <rect x="18" y="100" width="180" height="9" rx="3" fill="#3B82F6" fill-opacity="0.7"/>
+              <line x1="138" y1="78" x2="138" y2="116" stroke="#FFFFFF" stroke-width="1.5"/>
+            </svg>
+          </div>
+          <h3>CapCut Pro</h3>
+          <p>Bố cục chuẩn CapCut PC: Kho Media, 50+ Font Việt/Anh/SVN, Hiệu ứng chữ, 16 Bộ lọc màu, Chuyển cảnh, Bắt Beat và Timeline đa tầng hít nam châm.</p>
+          <ul class="hero-list">
+            <li>Dựng video &amp; lyrics khớp từng nhịp nhanh nhất</li>
+            <li>Đầy đủ bộ lọc, chuyển cảnh, tách âm thanh</li>
+          </ul>
+          <span class="hero-cta cc">Mở phong cách CapCut Pro →</span>
+        </button>
+
+        <button class="hero-mode-card hero-am" data-pick-mode="alight">
+          <div class="hero-badge am">Ô 2 · MOTION GRAPHICS</div>
+          <div class="hero-preview">
+            <svg viewBox="0 0 280 124" fill="none">
+              <rect width="280" height="124" rx="8" fill="#0E1214"/>
+              <rect x="14" y="12" width="142" height="98" rx="6" fill="#0A0E10" stroke="#10B981" stroke-opacity="0.45"/>
+              <rect x="34" y="24" width="96" height="68" rx="4" stroke="#10B981" stroke-dasharray="4 3" stroke-width="1.5"/>
+              <path d="M 46 72 C 74 30, 100 84, 122 44" stroke="#22D3EE" stroke-width="2" fill="none"/>
+              <circle cx="46" cy="72" r="4" fill="#F59E0B"/>
+              <circle cx="122" cy="44" r="4" fill="#10B981"/>
+              <text x="85" y="104" fill="#10B981" font-size="9" text-anchor="middle" font-family="sans-serif">CAMERA 2.5D + PARALLAX</text>
+              <rect x="166" y="12" width="100" height="98" rx="6" fill="#13191D" stroke="#22313A"/>
+              <path d="M 180 94 C 194 24, 210 24, 252 24" stroke="#10B981" stroke-width="2.5" fill="none"/>
+              <circle cx="194" cy="28" r="4" fill="#22D3EE"/>
+              <circle cx="216" cy="24" r="4" fill="#F59E0B"/>
+              <text x="216" y="104" fill="#9CA3AF" font-size="9" text-anchor="middle" font-family="sans-serif">ĐỒ THỊ BEZIER</text>
+            </svg>
+          </div>
+          <h3>Alight Motion</h3>
+          <p>Chỉnh sửa bằng Camera 2.5D trực quan: đặt Camera rồi lia Trái/Phải/Lên/Xuống, đẩy Vào gần / Ra xa, xoay góc nghiêng, chiều sâu Parallax 3D &amp; Đồ thị tốc độ Bezier.</p>
+          <ul class="hero-list">
+            <li>Bàn phím điều hướng Camera + kéo trực tiếp cực dễ dùng</li>
+            <li>Motion Blur mượt &amp; xuất MP4 giống hệt bản xem trước</li>
+          </ul>
+          <span class="hero-cta am">Mở phong cách Alight Motion →</span>
+        </button>
+      </div>
+    </div>
+  </div>
+
+  <!-- EXPORT MP4 MODAL -->
+  <div id="export-modal" class="modal-backdrop hidden" role="dialog" aria-modal="true" aria-labelledby="export-title">
+    <div class="modal-card export-card">
+      <div class="modal-head">
+        <div>
+          <h2 id="export-title">Xuất Video MP4 (GPU Hardware)</h2>
+          <p class="modal-sub">Tự động tăng tốc Intel QSV / NVENC / AMF · Đồng bộ 100% Camera 2.5D &amp; Lyrics</p>
+        </div>
+        <button class="icon-btn" id="btn-close-export" aria-label="Đóng">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><line x1="18" y1="6" x2="6" y2="18"/><line x1="6" y1="6" x2="18" y2="18"/></svg>
+        </button>
+      </div>
+      <div class="export-form">
+        <div class="field">
+          <label for="exp-name">Tên tệp xuất</label>
+          <input id="exp-name" type="text" class="txt-input" value="VibeCut_Studio" />
+        </div>
+        <div class="field">
+          <label>Lưu vào ổ đĩa / thư mục</label>
+          <div class="drive-row" id="exp-drives"></div>
+          <div class="path-row">
+            <input id="exp-dir" type="text" class="txt-input mono" readonly />
+            <button id="btn-pick-dir" class="ghost-btn">Chọn thư mục...</button>
+          </div>
+        </div>
+        <div class="field-grid-2">
+          <div class="field">
+            <label for="exp-res">Độ phân giải (<span id="lbl-exp-res">1080p</span>)</label>
+            <div class="chip-row" id="res-presets">
+              <button class="chip" data-res="720">720p</button>
+              <button class="chip active" data-res="1080">1080p</button>
+              <button class="chip" data-res="1440">2K</button>
+              <button class="chip" data-res="2160">4K</button>
+            </div>
+            <input id="exp-res" type="range" min="480" max="2160" step="20" value="1080" />
+          </div>
+          <div class="field">
+            <label for="exp-fps">Khung hình (<span id="lbl-exp-fps">60 fps</span>)</label>
+            <div class="chip-row" id="fps-presets">
+              <button class="chip" data-fps="24">24</button>
+              <button class="chip" data-fps="30">30</button>
+              <button class="chip active" data-fps="60">60</button>
+            </div>
+            <input id="exp-fps" type="range" min="15" max="120" step="1" value="60" />
+          </div>
+        </div>
+        <div class="field-grid-2">
+          <div class="field">
+            <label for="exp-bitrate">Bitrate trần (<span id="lbl-exp-br">12 Mbps</span>)</label>
+            <input id="exp-bitrate" type="range" min="2" max="100" step="1" value="12" />
+          </div>
+          <div class="field">
+            <label>Bộ mã hóa &amp; Tối ưu dung lượng</label>
+            <div class="chip-row">
+              <button class="chip active" data-codec="h264">H.264 (Phổ biến)</button>
+              <button class="chip" data-codec="hevc">HEVC (Siêu nhẹ)</button>
+            </div>
+            <label class="check-row"><input id="exp-smart-vbr" type="checkbox" checked /> <span>Nhẹ &amp; Nét (Smart VBR)</span></label>
+          </div>
+        </div>
+        <div id="exp-progress-box" class="export-progress hidden">
+          <div class="prog-meta"><span id="exp-status-txt">Đang chuẩn bị...</span><span id="exp-pct">0%</span></div>
+          <div class="prog-track"><div class="prog-fill" id="exp-prog-fill"></div></div>
+          <div id="exp-done-actions" class="exp-done-actions hidden">
+            <button id="btn-open-exported" class="ghost-btn">Mở vị trí tệp MP4</button>
+          </div>
+        </div>
+      </div>
+      <div class="modal-foot">
+        <button id="btn-cancel-export" class="ghost-btn">Đóng</button>
+        <button id="btn-start-export" class="primary-btn">Bắt đầu Xuất MP4</button>
+      </div>
+    </div>
+  </div>
+
+  <!-- FILE / PROJECT MENU POPOVER -->
+  <div id="menu-popover" class="menu-popover hidden" role="menu">
+    <button class="menu-item" data-menu="new">Tạo dự án mới</button>
+    <button class="menu-item" data-menu="import-media">Nhập Video / Nhạc từ máy tính...</button>
+    <button class="menu-item" data-menu="import-srt">Nhập phụ đề SRT / LRC...</button>
+    <button class="menu-item" data-menu="export-srt">Xuất phụ đề SRT...</button>
+    <hr />
+    <button class="menu-item" data-menu="mode-modal">Mở màn hình 2 Phong cách Edit</button>
+    <button class="menu-item" data-menu="self-update">Cập nhật VibeCut.exe mới nhất từ GitHub</button>
+  </div>
+
+  <!-- TOAST NOTIFICATION -->
+  <div id="toast" class="toast hidden" role="status" aria-live="polite"></div>
+
+  <script src="/app.js"></script>
+</body>
+</html>

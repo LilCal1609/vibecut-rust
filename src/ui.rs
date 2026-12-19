@@ -3877,7 +3877,7 @@ impl VibeCutApp {
                             st.project = Project {
                                 id: uid("proj"), name: self.new_proj_name.clone(),
                                 settings: ProjectSettings { width: w, height: h, fps: 30, aspect: self.new_proj_aspect.clone(), codec: None },
-                                media: vec![], video_track: vec![], audio_track: vec![], lyrics_track: vec![], markers: vec![],
+                                ..Project::default()
                             };
                             st.persist();
                             self.selected = None;
@@ -4904,6 +4904,7 @@ mod tests {
                 { let mut c = make_simple_cue(2.0, 2.0, "B"); c.layer = 2; c },
             ],
             markers: vec![1.5, 3.0],
+            ..Project::default()
         };
         compact_track_layers(&mut proj, TrackKind::Lyrics);
         assert_eq!(proj.lyrics_track[0].layer, 0);

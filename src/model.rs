@@ -35,6 +35,96 @@ fn def_black() -> String { "#000000".to_string() }
 fn def_base_size() -> f64 { 42.0 }
 fn def_plate_radius() -> f64 { 10.0 }
 fn def_anim_dur() -> f64 { 0.35 }
+fn def_editor_mode() -> String { "capcut".to_string() }
+fn def_bezier() -> [f64; 4] { [0.25, 0.1, 0.25, 1.0] }
+fn def_parallax() -> f64 { 0.35 }
+fn def_motion_blur() -> f64 { 0.45 }
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct CameraKeyframe {
+    #[serde(default)]
+    pub time: f64,
+    #[serde(default)]
+    pub x: f64,
+    #[serde(default)]
+    pub y: f64,
+    #[serde(default = "def_one_f64")]
+    pub z: f64,
+    #[serde(default)]
+    pub rotation: f64,
+    /// Outgoing cubic-bezier curve [x1, y1, x2, y2] to the next keyframe (supports Alight Motion overshoot y in -0.8..1.8)
+    #[serde(default = "def_bezier")]
+    pub bezier: [f64; 4],
+}
+
+impl Default for CameraKeyframe {
+    fn default() -> Self {
+        Self { time: 0.0, x: 0.0, y: 0.0, z: 1.0, rotation: 0.0, bezier: def_bezier() }
+    }
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct CameraTrack {
+    #[serde(default)]
+    pub enabled: bool,
+    #[serde(default = "def_parallax")]
+    pub parallax_depth: f64,
+    #[serde(default = "def_motion_blur")]
+    pub motion_blur: f64,
+    #[serde(default = "def_true")]
+    pub edge_mirror: bool,
+    #[serde(default)]
+    pub keyframes: Vec<CameraKeyframe>,
+}
+
+impl Default for CameraTrack {
+    fn default() -> Self {
+        Self {
+            enabled: false,
+            parallax_depth: def_parallax(),
+            motion_blur: def_motion_blur(),
+            edge_mirror: true,
+            keyframes: vec![],
+        }
+    }
+}
+
+#[derive(Debug, Clone, Copy)]
+pub struct EvalCamera {
+    pub active: bool,
+    pub x: f64,
+    pub y: f64,
+    pub zoom: f64,
+    pub rotation: f64,
+    pub vx: f64,
+    pub vy: f64,
+    pub vzoom: f64,
+    pub vrot: f64,
+    pub parallax_depth: f64,
+    pub motion_blur: f64,
+    pub edge_mirror: bool,
+}
+
+impl Default for EvalCamera {
+    fn default() -> Self {
+        Self {
+            active: false,
+            x: 0.0,
+            y: 0.0,
+            zoom: 1.0,
+            rotation: 0.0,
+            vx: 0.0,
+            vy: 0.0,
+            vzoom: 0.0,
+            vrot: 0.0,
+            parallax_depth: 0.35,
+            motion_blur: 0.45,
+            edge_mirror: true,
+        }
+    }
+}
 
 impl Default for ProjectSettings {
     fn default() -> Self {
@@ -308,6 +398,10 @@ pub struct Project {
     pub lyrics_track: Vec<LyricCue>,
     #[serde(default)]
     pub markers: Vec<f64>,
+    #[serde(default = "def_editor_mode")]
+    pub editor_mode: String,
+    #[serde(default)]
+    pub camera: CameraTrack,
 }
 
 impl Default for Project {
@@ -321,6 +415,8 @@ impl Default for Project {
             audio_track: vec![],
             lyrics_track: vec![],
             markers: vec![],
+            editor_mode: def_editor_mode(),
+            camera: CameraTrack::default(),
         }
     }
 }
@@ -394,6 +490,242 @@ pub fn apply_easing(x: f64, easing: &str) -> f64 {
         }
         _ => 1.0 - (1.0 - x).powi(3),
     }
+}
+
+/// Evaluate an Alight Motion style cubic-bezier timing curve P0=(0,0), P1=(x1,y1), P2=(x2,y2), P3=(1,1).
+/// Uses Newton-Raphson with bisection fallback; allows overshoot y values outside [0, 1].
+pub fn eval_cubic_bezier(x: f64, x1: f64, y1: f64, x2: f64, y2: f64) -> f64 {
+    if x <= 0.0 { return 0.0; }
+    if x >= 1.0 { return 1.0; }
+    let cx1 = clamp_f64(x1, 0.0, 1.0);
+    let cx2 = clamp_f64(x2, 0.0, 1.0);
+    let cy1 = clamp_f64(y1, -1.0, 2.0);
+    let cy2 = clamp_f64(y2, -1.0, 2.0);
+    if (cx1 - cy1).abs() < 1e-6 && (cx2 - cy2).abs() < 1e-6 {
+        return x;
+    }
+    let sample_x = |u: f64| -> f64 {
+        let inv = 1.0 - u;
+        3.0 * inv * inv * u * cx1 + 3.0 * inv * u * u * cx2 + u * u * u
+    };
+    let sample_dx = |u: f64| -> f64 {
+        let inv = 1.0 - u;
+        3.0 * inv * inv * cx1 + 6.0 * inv * u * (cx2 - cx1) + 3.0 * u * u * (1.0 - cx2)
+    };
+    let sample_y = |u: f64| -> f64 {
+        let inv = 1.0 - u;
+        3.0 * inv * inv * u * cy1 + 3.0 * inv * u * u * cy2 + u * u * u
+    };
+
+    let mut u = x;
+    for _ in 0..8 {
+        let err = sample_x(u) - x;
+        if err.abs() < 1e-6 {
+            return sample_y(u);
+        }
+        let d = sample_dx(u);
+        if d.abs() < 1e-6 {
+            break;
+        }
+        u = clamp_f64(u - err / d, 0.0, 1.0);
+    }
+    let mut lo = 0.0_f64;
+    let mut hi = 1.0_f64;
+    for _ in 0..24 {
+        let mid = 0.5 * (lo + hi);
+        if sample_x(mid) < x {
+            lo = mid;
+        } else {
+            hi = mid;
+        }
+    }
+    sample_y(0.5 * (lo + hi))
+}
+
+fn eval_camera_pose(kfs: &[CameraKeyframe], t: f64) -> (f64, f64, f64, f64) {
+    if kfs.is_empty() {
+        return (0.0, 0.0, 1.0, 0.0);
+    }
+    if t <= kfs[0].time {
+        let k = &kfs[0];
+        return (k.x, k.y, clamp_f64(k.z, 0.3, 4.0), k.rotation);
+    }
+    let last = &kfs[kfs.len() - 1];
+    if t >= last.time {
+        return (last.x, last.y, clamp_f64(last.z, 0.3, 4.0), last.rotation);
+    }
+    for i in 0..kfs.len() - 1 {
+        let k0 = &kfs[i];
+        let k1 = &kfs[i + 1];
+        if t >= k0.time && t <= k1.time {
+            let frac = (t - k0.time) / (k1.time - k0.time).max(1e-6);
+            let [x1, y1, x2, y2] = k0.bezier;
+            let p = eval_cubic_bezier(frac, x1, y1, x2, y2);
+            let x = k0.x + (k1.x - k0.x) * p;
+            let y = k0.y + (k1.y - k0.y) * p;
+            let z = clamp_f64(k0.z + (k1.z - k0.z) * p, 0.3, 4.0);
+            let rot = k0.rotation + (k1.rotation - k0.rotation) * p;
+            return (x, y, z, rot);
+        }
+    }
+    (0.0, 0.0, 1.0, 0.0)
+}
+
+/// Evaluate camera position, zoom, roll, and instantaneous velocity (for motion blur) at timeline time `t`.
+pub fn eval_camera(track: &CameraTrack, t: f64) -> EvalCamera {
+    if !track.enabled || track.keyframes.is_empty() {
+        return EvalCamera {
+            active: false,
+            parallax_depth: clamp_f64(track.parallax_depth, 0.0, 1.0),
+            motion_blur: clamp_f64(track.motion_blur, 0.0, 1.0),
+            edge_mirror: track.edge_mirror,
+            ..EvalCamera::default()
+        };
+    }
+    let mut kfs = track.keyframes.clone();
+    kfs.sort_by(|a, b| a.time.partial_cmp(&b.time).unwrap_or(std::cmp::Ordering::Equal));
+    let (x, y, zoom, rotation) = eval_camera_pose(&kfs, t);
+    let dt = 0.016_f64;
+    let (x_prev, y_prev, z_prev, r_prev) = eval_camera_pose(&kfs, (t - dt).max(0.0));
+    let (x_next, y_next, z_next, r_next) = eval_camera_pose(&kfs, t + dt);
+    let span = (t + dt) - (t - dt).max(0.0);
+    let inv = if span > 1e-5 { 1.0 / span } else { 0.0 };
+    let vx = (x_next - x_prev) * inv;
+    let vy = (y_next - y_prev) * inv;
+    let vzoom = (z_next - z_prev) * inv;
+    let vrot = (r_next - r_prev) * inv;
+    let is_identity = x.abs() < 0.05
+        && y.abs() < 0.05
+        && (zoom - 1.0).abs() < 0.002
+        && rotation.abs() < 0.05
+        && vx.abs() < 1.0
+        && vy.abs() < 1.0
+        && vzoom.abs() < 0.02
+        && vrot.abs() < 0.5;
+    EvalCamera {
+        active: !is_identity,
+        x,
+        y,
+        zoom,
+        rotation,
+        vx,
+        vy,
+        vzoom,
+        vrot,
+        parallax_depth: clamp_f64(track.parallax_depth, 0.0, 1.0),
+        motion_blur: clamp_f64(track.motion_blur, 0.0, 1.0),
+        edge_mirror: track.edge_mirror,
+    }
+}
+
+pub fn upsert_camera_keyframe(track: &mut CameraTrack, kf: CameraKeyframe) {
+    track.enabled = true;
+    if let Some(ex) = track.keyframes.iter_mut().find(|k| (k.time - kf.time).abs() < 0.03) {
+        *ex = kf;
+    } else {
+        track.keyframes.push(kf);
+        track.keyframes.sort_by(|a, b| a.time.partial_cmp(&b.time).unwrap_or(std::cmp::Ordering::Equal));
+    }
+}
+
+/// Apply 1-click Alight Motion style Camera presets right at `at_time` (or across `markers`).
+pub fn apply_camera_preset(track: &mut CameraTrack, preset: &str, at_time: f64, markers: &[f64]) -> usize {
+    track.enabled = true;
+    let t0 = (at_time.max(0.0) * 100.0).round() / 100.0;
+    let snap_am: [f64; 4] = [0.16, 1.0, 0.30, 1.0];
+    let smooth: [f64; 4] = [0.42, 0.0, 0.20, 1.0];
+    let whip: [f64; 4] = [0.76, 0.0, 0.24, 1.0];
+    let bounce: [f64; 4] = [0.34, 1.45, 0.64, 1.0];
+    if matches!(preset, "auto_beat_cam" | "reset") {
+        track.keyframes.clear();
+    }
+    let mut added = 0usize;
+    let mut put = |t: f64, x: f64, y: f64, z: f64, r: f64, bz: [f64; 4]| {
+        upsert_camera_keyframe(track, CameraKeyframe {
+            time: (t.max(0.0) * 100.0).round() / 100.0,
+            x, y, z, rotation: r, bezier: bz,
+        });
+        added += 1;
+    };
+
+    match preset {
+        "beat_zoom_in" => {
+            put(t0, 0.0, 0.0, 1.0, 0.0, snap_am);
+            put(t0 + 0.14, 0.0, -8.0, 1.38, -2.5, smooth);
+            put(t0 + 0.55, 0.0, 0.0, 1.05, 0.0, smooth);
+        }
+        "zoom_out_reveal" => {
+            put(t0, 0.0, 0.0, 1.65, 3.0, snap_am);
+            put(t0 + 0.65, 0.0, 0.0, 1.0, 0.0, smooth);
+        }
+        "pull_far" => {
+            put(t0, 0.0, 0.0, 1.0, 0.0, smooth);
+            put(t0 + 0.55, 0.0, 0.0, 0.72, 0.0, smooth);
+            put(t0 + 1.25, 0.0, 0.0, 1.0, 0.0, snap_am);
+        }
+        "pan_left_right" => {
+            put(t0, -140.0, 0.0, 1.22, -2.0, whip);
+            put(t0 + 0.85, 140.0, 0.0, 1.22, 2.0, smooth);
+            put(t0 + 1.35, 0.0, 0.0, 1.0, 0.0, smooth);
+        }
+        "pan_right_left" => {
+            put(t0, 140.0, 0.0, 1.22, 2.0, whip);
+            put(t0 + 0.85, -140.0, 0.0, 1.22, -2.0, smooth);
+            put(t0 + 1.35, 0.0, 0.0, 1.0, 0.0, smooth);
+        }
+        "pan_up_down" => {
+            put(t0, 0.0, -110.0, 1.24, 0.0, whip);
+            put(t0 + 0.85, 0.0, 110.0, 1.24, 0.0, smooth);
+            put(t0 + 1.35, 0.0, 0.0, 1.0, 0.0, smooth);
+        }
+        "dutch_beat" => {
+            put(t0, 0.0, 0.0, 1.08, 0.0, snap_am);
+            put(t0 + 0.22, 32.0, -12.0, 1.28, -9.0, bounce);
+            put(t0 + 0.56, -32.0, 12.0, 1.28, 9.0, smooth);
+            put(t0 + 0.95, 0.0, 0.0, 1.0, 0.0, smooth);
+        }
+        "handheld_float" => {
+            let pts = [
+                (0.0, 0.0, 0.0, 1.08, 0.0),
+                (0.6, 26.0, -14.0, 1.12, 1.6),
+                (1.2, -22.0, 18.0, 1.09, -1.8),
+                (1.8, 18.0, 12.0, 1.13, 1.2),
+                (2.4, 0.0, 0.0, 1.08, 0.0),
+            ];
+            for (dt, x, y, z, r) in pts {
+                put(t0 + dt, x, y, z, r, smooth);
+            }
+        }
+        "auto_beat_cam" => {
+            let beats: Vec<f64> = if !markers.is_empty() {
+                markers.iter().copied().take(24).collect()
+            } else {
+                (0..10).map(|i| i as f64 * 1.0).collect()
+            };
+            put(0.0, 0.0, 0.0, 1.0, 0.0, snap_am);
+            for (i, &bt) in beats.iter().enumerate() {
+                let dir = if i % 2 == 0 { 1.0 } else { -1.0 };
+                let pan_x = dir * 42.0;
+                let pan_y = if i % 3 == 0 { -22.0 } else { 14.0 };
+                let z = if i % 4 == 0 { 1.34 } else { 1.20 };
+                let rot = dir * 3.5;
+                if bt > 0.12 {
+                    put(bt - 0.08, pan_x * 0.15, 0.0, 1.04, 0.0, snap_am);
+                }
+                put(bt + 0.04, pan_x, pan_y, z, rot, smooth);
+            }
+            if let Some(&last_b) = beats.last() {
+                put(last_b + 0.7, 0.0, 0.0, 1.0, 0.0, smooth);
+            }
+        }
+        "reset" => {
+            put(0.0, 0.0, 0.0, 1.0, 0.0, smooth);
+        }
+        _ => {
+            put(t0, 0.0, 0.0, 1.2, 0.0, snap_am);
+        }
+    }
+    added
 }
 
 pub fn eval_keyframes(keyframes: &[Keyframe], rel_t: f64) -> EvalTransform {
@@ -719,11 +1051,12 @@ pub struct ProjectStore {
 impl ProjectStore {
     pub fn new(projects_dir: PathBuf, exports_dir: PathBuf) -> Self {
         let _ = fs::create_dir_all(&projects_dir);
-        let _ = fs::create_dir_all(&exports_dir);
+        let prefs_exports = Self::read_saved_exports_dir(&projects_dir).unwrap_or(exports_dir);
+        let _ = fs::create_dir_all(&prefs_exports);
         let mut store = Self {
             project: Project::default(),
             projects_dir,
-            exports_dir,
+            exports_dir: prefs_exports,
             undo_stack: VecDeque::new(),
             redo_stack: VecDeque::new(),
             export_state: ExportProgress::default(),
@@ -732,6 +1065,31 @@ impl ProjectStore {
         };
         store.load_default_or_latest();
         store
+    }
+
+    fn prefs_path(projects_dir: &Path) -> PathBuf {
+        projects_dir.join("_vibecut_prefs.json")
+    }
+
+    fn read_saved_exports_dir(projects_dir: &Path) -> Option<PathBuf> {
+        let raw = fs::read_to_string(Self::prefs_path(projects_dir)).ok()?;
+        let val: serde_json::Value = serde_json::from_str(&raw).ok()?;
+        let s = val.get("lastExportsDir")?.as_str()?;
+        if s.trim().is_empty() { return None; }
+        let p = PathBuf::from(s);
+        // Only restore if its drive root still exists
+        if p.ancestors().last().map(|r| r.exists()).unwrap_or(false) {
+            Some(p)
+        } else {
+            None
+        }
+    }
+
+    pub fn save_exports_dir_pref(&self) {
+        let val = serde_json::json!({ "lastExportsDir": self.exports_dir.to_string_lossy() });
+        if let Ok(txt) = serde_json::to_string_pretty(&val) {
+            let _ = fs::write(Self::prefs_path(&self.projects_dir), txt);
+        }
     }
 
     pub fn load_default_or_latest(&mut self) {
@@ -846,6 +1204,9 @@ impl ProjectStore {
     }
 
     pub fn load_project(&mut self, id: &str) -> Result<(), String> {
+        if id.trim().is_empty() || id.contains("..") || id.contains('/') || id.contains('\\') || id.contains(':') {
+            return Err("Mã dự án không hợp lệ".into());
+        }
         let safe: String = id.chars().map(|c| if c.is_ascii_alphanumeric() || c == '_' || c == '-' { c } else { '_' }).collect();
         let fp = self.projects_dir.join(format!("{}.json", safe));
         let raw = fs::read_to_string(&fp).map_err(|_| format!("Không tìm thấy dự án: {}", id))?;
@@ -1167,6 +1528,53 @@ mod tests {
         assert_eq!(store.project.audio_track[0].id, aid);
         assert!((store.project.audio_track[0].start - 1.0).abs() < 1e-6);
 
+        let _ = fs::remove_dir_all(&tmp_dir);
+    }
+
+    #[test]
+    fn cubic_bezier_camera_presets_and_security_checks() {
+        // Linear bezier
+        assert!((eval_cubic_bezier(0.5, 0.0, 0.0, 1.0, 1.0) - 0.5).abs() < 1e-4);
+        // Alight Motion fast-out snap
+        let am = eval_cubic_bezier(0.25, 0.16, 1.0, 0.30, 1.0);
+        assert!(am > 0.72, "AM snap curve should rise fast, got {}", am);
+        // Overshoot bounce curve exceeds 1.0 mid-segment
+        let bounce = eval_cubic_bezier(0.55, 0.34, 1.45, 0.64, 1.0);
+        assert!(bounce > 1.0, "Overshoot curve must exceed 1.0, got {}", bounce);
+
+        // Camera interpolation & velocity derivative
+        let mut cam = CameraTrack::default();
+        let added = apply_camera_preset(&mut cam, "pan_left_right", 1.0, &[]);
+        assert!(added >= 3 && cam.enabled);
+        let mid = eval_camera(&cam, 1.42);
+        assert!(mid.active);
+        assert!(mid.vx.abs() > 10.0, "expected strong pan velocity vx, got {}", mid.vx);
+
+        // Auto-beat camera uses markers
+        let beat_added = apply_camera_preset(&mut cam, "auto_beat_cam", 0.0, &[1.0, 2.0, 3.0]);
+        assert!(beat_added >= 5);
+
+        // Backward-compatible Project deserialization without camera/editorMode
+        let legacy_json = r#"{"id":"legacy","name":"Old","settings":{"width":960,"height":720,"fps":30,"aspect":"4:3"}}"#;
+        let parsed: Project = serde_json::from_str(legacy_json).expect("legacy json must parse");
+        assert_eq!(parsed.editor_mode, "capcut");
+        assert!(!parsed.camera.enabled);
+
+        // Path traversal guard + exports_dir persistence
+        let tmp_dir = std::env::temp_dir().join(format!("vibecut_sec_{}", uid("s")));
+        let pdir = tmp_dir.join("p");
+        let edir = tmp_dir.join("e");
+        let mut st = ProjectStore::new(pdir.clone(), edir.clone());
+        assert!(st.load_project("../secret").is_err());
+        assert!(st.load_project("sub/proj").is_err());
+        assert!(st.load_project(r"C:\Windows\win").is_err());
+
+        let custom_out = tmp_dir.join("custom_exports");
+        let _ = fs::create_dir_all(&custom_out);
+        st.exports_dir = custom_out.clone();
+        st.save_exports_dir_pref();
+        let st2 = ProjectStore::new(pdir, edir);
+        assert_eq!(st2.exports_dir, custom_out, "saved exports_dir should persist across launches");
         let _ = fs::remove_dir_all(&tmp_dir);
     }
 }

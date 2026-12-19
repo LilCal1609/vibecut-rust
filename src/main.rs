@@ -8,11 +8,13 @@ mod ui;
 
 use crate::model::{find_existing_path, ProjectStore};
 use crate::ui::VibeCutApp;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
+use std::process::Command;
 use std::sync::{Arc, Mutex};
+use std::time::{Duration, Instant};
 
 fn resolve_paths() -> (PathBuf, PathBuf, PathBuf, PathBuf, PathBuf, PathBuf) {
-    let user = std::env::var("USERPROFILE").unwrap_or_else(|_| r"C:\Users\ACER".into());
+    let user = std::env::var("USERPROFILE").unwrap_or_else(|_| ".".into());
     let exe_dir = std::env::current_exe()
         .ok()
         .and_then(|p| p.parent().map(|d| d.to_path_buf()))
@@ -51,17 +53,58 @@ fn resolve_paths() -> (PathBuf, PathBuf, PathBuf, PathBuf, PathBuf, PathBuf) {
     (projects_dir, exports_dir, builtin_fonts_dir, svn_fonts_dir, uploads_dir, cache_dir)
 }
 
+fn find_edge_app_browser() -> Option<PathBuf> {
+    let candidates = [
+        r"C:\Program Files (x86)\Microsoft\Edge\Application\msedge.exe",
+        r"C:\Program Files\Microsoft\Edge\Application\msedge.exe",
+        r"C:\Program Files\Google\Chrome\Application\chrome.exe",
+    ];
+    for c in candidates {
+        let p = Path::new(c);
+        if p.exists() {
+            return Some(p.to_path_buf());
+        }
+    }
+    None
+}
+
+fn launch_hybrid_app_window(port: u16, cache_dir: &Path) -> bool {
+    let Some(browser) = find_edge_app_browser() else {
+        return false;
+    };
+    let profile_dir = cache_dir.join("web_app_profile");
+    let _ = std::fs::create_dir_all(&profile_dir);
+    let url = format!("http://127.0.0.1:{}/", port);
+    let started = Instant::now();
+    let Ok(mut child) = Command::new(&browser)
+        .args([
+            &format!("--app={}", url),
+            &format!("--user-data-dir={}", profile_dir.to_string_lossy()),
+            "--window-size=1440,900",
+            "--no-first-run",
+            "--no-default-browser-check",
+            "--disable-features=msEdgeSidebarV2",
+        ])
+        .spawn()
+    else {
+        return false;
+    };
+    let _ = child.wait();
+    // If Edge handed off to an already-open profile immediately (<1.5s), fall back only if failed
+    started.elapsed() >= Duration::from_millis(800)
+}
+
 fn main() -> eframe::Result<()> {
     let (projects_dir, exports_dir, builtin_fonts_dir, svn_fonts_dir, uploads_dir, cache_dir) = resolve_paths();
+    let args: Vec<String> = std::env::args().collect();
 
-    // Check `--mcp` mode (built-in stdio MCP server, zero Node.js required!)
-    if std::env::args().any(|a| a == "--mcp") {
-        mcp::run_mcp_stdio(projects_dir, exports_dir, builtin_fonts_dir, svn_fonts_dir, uploads_dir);
+    // Built-in stdio MCP server (`VibeCut.exe --mcp`)
+    if args.iter().any(|a| a == "--mcp") {
+        mcp::run_mcp_stdio(projects_dir, exports_dir, builtin_fonts_dir, svn_fonts_dir, uploads_dir, cache_dir);
         return Ok(());
     }
 
-    // Check `--test-frame <sec> <out.png>` quick headless render test mode
-    let args: Vec<String> = std::env::args().collect();
+    // Quick headless render test (`VibeCut.exe --test-frame <sec> <out.png>`)
     if let Some(pos) = args.iter().position(|a| a == "--test-frame") {
         let sec: f64 = args.get(pos + 1).and_then(|s| s.parse().ok()).unwrap_or(4.2);
         let out = args.get(pos + 2).map(PathBuf::from).unwrap_or_else(|| exports_dir.join("rust_test_frame.png"));
@@ -82,15 +125,31 @@ fn main() -> eframe::Result<()> {
     let store = Arc::new(Mutex::new(ProjectStore::new(projects_dir, exports_dir)));
     let repaint_ctx: Arc<Mutex<Option<egui::Context>>> = Arc::new(Mutex::new(None));
 
-    // Launch live co-editing HTTP API inside VibeCut.exe on 127.0.0.1:4319
-    mcp::start_live_ipc_server(
+    // Start Rust Hybrid Studio + MCP co-editing HTTP server on 127.0.0.1:4319
+    let port = mcp::start_live_ipc_server(
         Arc::clone(&store),
         builtin_fonts_dir.clone(),
         svn_fonts_dir.clone(),
         uploads_dir.clone(),
+        cache_dir.clone(),
         Arc::clone(&repaint_ctx),
-    );
+    )
+    .unwrap_or(mcp::LIVE_API_PORT);
 
+    // Headless server mode (`VibeCut.exe --server-only`)
+    if args.iter().any(|a| a == "--server-only") {
+        loop {
+            std::thread::sleep(Duration::from_secs(60));
+        }
+    }
+
+    // Default Hybrid Desktop App Window (Rust GPU Engine + HTML5/SVG/Canvas Dual-Mode CapCut/Alight Motion UI)
+    let force_egui = args.iter().any(|a| a == "--native-egui");
+    if !force_egui && launch_hybrid_app_window(port, &cache_dir) {
+        return Ok(());
+    }
+
+    // Fallback or `--native-egui`: Pure Rust WGPU egui Desktop UI
     let options = eframe::NativeOptions {
         viewport: egui::ViewportBuilder::default()
             .with_title("VibeCut Studio")

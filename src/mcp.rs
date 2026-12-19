@@ -1,63 +1,286 @@
-use crate::fonts::FontEngine;
-use crate::media::{adb_list_phone_videos, adb_pull_phone_video, probe_media, render_preview_frame_png, spawn_export_job};
+use crate::fonts::{FontEngine, TEXT_EFFECTS};
+use crate::media::{
+    adb_list_phone_videos, adb_pull_phone_video, compute_wav_peaks, detect_beats_from_media, ensure_cached_wav,
+    hidden_cmd, list_available_drives, probe_media, render_preview_frame_png, render_preview_frame_png_bytes,
+    spawn_export_job, spawn_self_update, VIDEO_FILTERS,
+};
 use crate::model::{
-    aspect_dims, default_token, parse_srt_or_lrc, uid, AudioClip, Keyframe, LyricCue, Project, ProjectStore, VideoClip,
+    apply_camera_preset, aspect_dims, default_token, export_srt, parse_srt_or_lrc, uid, upsert_camera_keyframe,
+    AudioClip, CameraKeyframe, CameraTrack, Keyframe, LyricCue, Project, ProjectStore, VideoClip,
 };
 use serde_json::{json, Value};
-use std::io::{self, BufRead, Write};
-use std::path::PathBuf;
+use std::fs::{self, File};
+use std::io::{self, BufRead, Read, Seek, SeekFrom, Write};
+use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex};
 use std::thread;
 
 pub const LIVE_API_PORT: u16 = 4319;
+const MAX_JSON_BODY: u64 = 8 * 1024 * 1024;
 
-/// Start embedded HTTP co-editing server inside VibeCut.exe so MCP edits update the live GPU window immediately!
+const WEB_HTML: &str = include_str!("../ui_web/index.html");
+const WEB_CSS: &str = include_str!("../ui_web/app.css");
+const WEB_JS: &str = include_str!("../ui_web/app.js");
+
+/// Start embedded multi-threaded HTTP Studio + MCP co-editing server inside VibeCut.exe on 127.0.0.1:4319.
+/// Returns the bound port (4319 by default, or an ephemeral fallback if 4319 is busy).
 pub fn start_live_ipc_server(
     store: Arc<Mutex<ProjectStore>>,
     builtin_fonts_dir: PathBuf,
     svn_fonts_dir: PathBuf,
     uploads_dir: PathBuf,
+    cache_dir: PathBuf,
     repaint_ctx: Arc<Mutex<Option<egui::Context>>>,
-) {
+) -> Option<u16> {
+    let server = tiny_http::Server::http(format!("127.0.0.1:{}", LIVE_API_PORT))
+        .or_else(|_| tiny_http::Server::http("127.0.0.1:0"))
+        .ok()?;
+    let port = server.server_addr().to_ip().map(|a| a.port()).unwrap_or(LIVE_API_PORT);
+    let fonts_shared = Arc::new(Mutex::new(FontEngine::new(&builtin_fonts_dir, &svn_fonts_dir)));
+
     thread::spawn(move || {
-        let addr = format!("127.0.0.1:{}", LIVE_API_PORT);
-        let Ok(server) = tiny_http::Server::http(&addr) else {
-            return;
-        };
-        for mut req in server.incoming_requests() {
-            let url = req.url().to_string();
-            let method = req.method().as_str().to_uppercase();
-            let mut body_str = String::new();
-            let _ = req.as_reader().read_to_string(&mut body_str);
-            let body: Value = serde_json::from_str(&body_str).unwrap_or(json!({}));
-
-            let (status, resp_json) = handle_ipc_request(
-                &method,
-                &url,
-                &body,
-                &store,
-                &builtin_fonts_dir,
-                &svn_fonts_dir,
-                &uploads_dir,
-                &repaint_ctx,
-            );
-
-            if let Some(ref c) = *repaint_ctx.lock().unwrap() {
-                c.request_repaint();
-            }
-
-            let resp = tiny_http::Response::from_string(resp_json.to_string())
-                .with_status_code(status)
-                .with_header(
-                    tiny_http::Header::from_bytes(&b"Content-Type"[..], &b"application/json; charset=utf-8"[..]).unwrap(),
-                );
-            let _ = req.respond(resp);
+        for req in server.incoming_requests() {
+            let store = Arc::clone(&store);
+            let builtin = builtin_fonts_dir.clone();
+            let svn = svn_fonts_dir.clone();
+            let uploads = uploads_dir.clone();
+            let cache = cache_dir.clone();
+            let repaint = Arc::clone(&repaint_ctx);
+            let fonts = Arc::clone(&fonts_shared);
+            thread::spawn(move || {
+                serve_http_request(req, &store, &builtin, &svn, &uploads, &cache, &repaint, &fonts);
+            });
         }
     });
+    Some(port)
+}
+
+fn percent_decode(s: &str) -> String {
+    let bytes = s.as_bytes();
+    let mut out = Vec::with_capacity(bytes.len());
+    let mut i = 0;
+    while i < bytes.len() {
+        if bytes[i] == b'%' && i + 2 < bytes.len() {
+            if let Ok(hex) = std::str::from_utf8(&bytes[i + 1..i + 3]) {
+                if let Ok(v) = u8::from_str_radix(hex, 16) {
+                    out.push(v);
+                    i += 3;
+                    continue;
+                }
+            }
+        }
+        out.push(bytes[i]);
+        i += 1;
+    }
+    String::from_utf8_lossy(&out).to_string()
+}
+
+fn query_param(url: &str, key: &str) -> Option<String> {
+    let (_, qs) = url.split_once('?')?;
+    for pair in qs.split('&') {
+        if let Some((k, v)) = pair.split_once('=') {
+            if k == key {
+                return Some(percent_decode(v));
+            }
+        }
+    }
+    None
+}
+
+fn content_type_for_path(p: &Path) -> &'static str {
+    match p.extension().and_then(|s| s.to_str()).unwrap_or("").to_lowercase().as_str() {
+        "mp4" | "m4v" => "video/mp4",
+        "webm" => "video/webm",
+        "mov" => "video/quicktime",
+        "mkv" => "video/x-matroska",
+        "mp3" => "audio/mpeg",
+        "wav" => "audio/wav",
+        "m4a" | "aac" => "audio/mp4",
+        "ogg" => "audio/ogg",
+        "flac" => "audio/flac",
+        "otf" => "font/otf",
+        "ttf" => "font/ttf",
+        "woff2" => "font/woff2",
+        "png" => "image/png",
+        _ => "application/octet-stream",
+    }
+}
+
+fn send_text(req: tiny_http::Request, status: u16, ct: &str, body: &str) {
+    let resp = tiny_http::Response::from_string(body.to_string())
+        .with_status_code(status)
+        .with_header(tiny_http::Header::from_bytes(&b"Content-Type"[..], ct.as_bytes()).unwrap())
+        .with_header(tiny_http::Header::from_bytes(&b"Cache-Control"[..], &b"no-cache"[..]).unwrap());
+    let _ = req.respond(resp);
+}
+
+fn send_bytes(req: tiny_http::Request, status: u16, ct: &str, bytes: Vec<u8>, cache: &str) {
+    let resp = tiny_http::Response::from_data(bytes)
+        .with_status_code(status)
+        .with_header(tiny_http::Header::from_bytes(&b"Content-Type"[..], ct.as_bytes()).unwrap())
+        .with_header(tiny_http::Header::from_bytes(&b"Cache-Control"[..], cache.as_bytes()).unwrap());
+    let _ = req.respond(resp);
+}
+
+fn serve_media_range(req: tiny_http::Request, file_path: &Path) {
+    let Ok(mut f) = File::open(file_path) else {
+        send_text(req, 404, "application/json", r#"{"ok":false,"error":"Media file missing on disk"}"#);
+        return;
+    };
+    let Ok(meta) = f.metadata() else {
+        send_text(req, 500, "application/json", r#"{"ok":false,"error":"Stat failed"}"#);
+        return;
+    };
+    let total = meta.len();
+    let ct = content_type_for_path(file_path);
+
+    let range_hdr = req
+        .headers()
+        .iter()
+        .find(|h| h.field.equiv("Range"))
+        .map(|h| h.value.as_str().to_string());
+
+    if let Some(rh) = range_hdr {
+        if let Some(spec) = rh.strip_prefix("bytes=") {
+            let parts: Vec<&str> = spec.split(',').next().unwrap_or("").split('-').collect();
+            let start = parts.first().and_then(|s| s.parse::<u64>().ok()).unwrap_or(0).min(total.saturating_sub(1));
+            let requested_end = parts.get(1).and_then(|s| s.parse::<u64>().ok());
+            // Stream up to 2 MB per range chunk for snappy scrubbing in <video>/<audio>
+            let end = requested_end
+                .unwrap_or_else(|| (start + 2 * 1024 * 1024 - 1).min(total.saturating_sub(1)))
+                .min(total.saturating_sub(1));
+            let len = end.saturating_sub(start) + 1;
+            let mut buf = vec![0u8; len as usize];
+            if f.seek(SeekFrom::Start(start)).is_ok() && f.read_exact(&mut buf).is_ok() {
+                let cr = format!("bytes {}-{}/{}", start, end, total);
+                let resp = tiny_http::Response::from_data(buf)
+                    .with_status_code(206)
+                    .with_header(tiny_http::Header::from_bytes(&b"Content-Type"[..], ct.as_bytes()).unwrap())
+                    .with_header(tiny_http::Header::from_bytes(&b"Accept-Ranges"[..], &b"bytes"[..]).unwrap())
+                    .with_header(tiny_http::Header::from_bytes(&b"Content-Range"[..], cr.as_bytes()).unwrap());
+                let _ = req.respond(resp);
+                return;
+            }
+        }
+    }
+
+    let resp = tiny_http::Response::from_file(f)
+        .with_status_code(200)
+        .with_header(tiny_http::Header::from_bytes(&b"Content-Type"[..], ct.as_bytes()).unwrap())
+        .with_header(tiny_http::Header::from_bytes(&b"Accept-Ranges"[..], &b"bytes"[..]).unwrap());
+    let _ = req.respond(resp);
 }
 
 #[allow(clippy::too_many_arguments)]
-fn handle_ipc_request(
+fn serve_http_request(
+    mut req: tiny_http::Request,
+    store: &Arc<Mutex<ProjectStore>>,
+    builtin_fonts_dir: &PathBuf,
+    svn_fonts_dir: &PathBuf,
+    uploads_dir: &PathBuf,
+    cache_dir: &PathBuf,
+    repaint_ctx: &Arc<Mutex<Option<egui::Context>>>,
+    fonts_shared: &Arc<Mutex<FontEngine>>,
+) {
+    let url = req.url().to_string();
+    let method = req.method().as_str().to_uppercase();
+    let path = url.split('?').next().unwrap_or(&url);
+
+    // 1. Static Embedded Dual-Mode Studio UI
+    if method == "GET" {
+        match path {
+            "/" | "/index.html" => return send_text(req, 200, "text/html; charset=utf-8", WEB_HTML),
+            "/app.css" => return send_text(req, 200, "text/css; charset=utf-8", WEB_CSS),
+            "/app.js" => return send_text(req, 200, "application/javascript; charset=utf-8", WEB_JS),
+            "/api/frame" => {
+                let t = query_param(&url, "t").and_then(|s| s.parse::<f64>().ok()).unwrap_or(0.0);
+                let prev = query_param(&url, "preview").map(|s| s != "0").unwrap_or(true);
+                let proj = store.lock().unwrap_or_else(|e| e.into_inner()).project.clone();
+                let mut fe = fonts_shared.lock().unwrap_or_else(|e| e.into_inner());
+                match render_preview_frame_png_bytes(&proj, &mut fe, t, prev) {
+                    Ok(bytes) => return send_bytes(req, 200, "image/png", bytes, "no-store"),
+                    Err(e) => return send_text(req, 500, "application/json", &json!({ "ok": false, "error": e }).to_string()),
+                }
+            }
+            _ => {}
+        }
+
+        // 2. Secure Project Media Streaming (strict lookup by media_id only — zero arbitrary path reads!)
+        if let Some(raw_id) = path.strip_prefix("/api/media/") {
+            let mid = percent_decode(raw_id);
+            let media_path = {
+                let st = store.lock().unwrap_or_else(|e| e.into_inner());
+                st.project.media.iter().find(|m| m.id == mid).map(|m| PathBuf::from(&m.path))
+            };
+            if let Some(mp) = media_path {
+                return serve_media_range(req, &mp);
+            }
+            return send_text(req, 404, "application/json", r#"{"ok":false,"error":"Media ID not in project"}"#);
+        }
+
+        // 3. Secure Registered Font Streaming for real browser @font-face rendering
+        if let Some(raw_id) = path.strip_prefix("/api/font/") {
+            let fid = percent_decode(raw_id);
+            let fp_opt = {
+                let fe = fonts_shared.lock().unwrap_or_else(|e| e.into_inner());
+                fe.font_path(&fid).cloned()
+            };
+            if let Some(fp) = fp_opt {
+                if let Ok(bytes) = fs::read(&fp) {
+                    return send_bytes(req, 200, content_type_for_path(&fp), bytes, "public, max-age=86400");
+                }
+            }
+            return send_text(req, 404, "application/json", r#"{"ok":false,"error":"Font not found"}"#);
+        }
+
+        // 4. Audio Waveform Peaks API
+        if let Some(raw_id) = path.strip_prefix("/api/waveform/") {
+            let mid = percent_decode(raw_id);
+            let media_path = {
+                let st = store.lock().unwrap_or_else(|e| e.into_inner());
+                st.project.media.iter().find(|m| m.id == mid).map(|m| m.path.clone())
+            };
+            let out = if let Some(mp) = media_path {
+                if let Some(wav) = ensure_cached_wav(cache_dir, &mid, &mp) {
+                    let peaks = compute_wav_peaks(&wav, 140);
+                    json!({ "ok": true, "peaks": peaks })
+                } else {
+                    json!({ "ok": false, "peaks": [] })
+                }
+            } else {
+                json!({ "ok": false, "error": "Media not found" })
+            };
+            return send_text(req, 200, "application/json; charset=utf-8", &out.to_string());
+        }
+    }
+
+    // 5. JSON API (bounded to 8 MB max body size!)
+    let mut body_bytes = Vec::new();
+    let _ = req.as_reader().take(MAX_JSON_BODY).read_to_end(&mut body_bytes);
+    let body: Value = serde_json::from_slice(&body_bytes).unwrap_or(json!({}));
+
+    let (status, resp_json) = handle_ipc_request(
+        &method,
+        &url,
+        &body,
+        store,
+        builtin_fonts_dir,
+        svn_fonts_dir,
+        uploads_dir,
+        cache_dir,
+        repaint_ctx,
+        fonts_shared,
+    );
+
+    if let Some(ref c) = *repaint_ctx.lock().unwrap_or_else(|e| e.into_inner()) {
+        c.request_repaint();
+    }
+
+    send_text(req, status, "application/json; charset=utf-8", &resp_json.to_string());
+}
+
+#[allow(clippy::too_many_arguments)]
+pub fn handle_ipc_request(
     method: &str,
     url: &str,
     body: &Value,
@@ -65,24 +288,232 @@ fn handle_ipc_request(
     builtin_fonts_dir: &PathBuf,
     svn_fonts_dir: &PathBuf,
     uploads_dir: &PathBuf,
+    cache_dir: &PathBuf,
     repaint_ctx: &Arc<Mutex<Option<egui::Context>>>,
+    fonts_shared: &Arc<Mutex<FontEngine>>,
 ) -> (u16, Value) {
     let path = url.split('?').next().unwrap_or(url);
     match (method, path) {
-        ("GET", "/api/health") => (200, json!({ "ok": true, "app": "VibeCut Rust GPU", "port": LIVE_API_PORT })),
+        ("GET", "/api/health") => (200, json!({ "ok": true, "app": "VibeCut Hybrid Studio", "port": LIVE_API_PORT })),
         ("GET", "/api/project") => {
-            let st = store.lock().unwrap();
-            (200, json!({ "ok": true, "project": st.project }))
+            let st = store.lock().unwrap_or_else(|e| e.into_inner());
+            (200, json!({ "ok": true, "project": st.project, "revision": st.revision }))
         }
         ("GET", "/api/projects") => {
-            let st = store.lock().unwrap();
+            let st = store.lock().unwrap_or_else(|e| e.into_inner());
             (200, json!({ "ok": true, "projects": st.list_projects() }))
+        }
+        ("GET", "/api/export/status") => {
+            let st = store.lock().unwrap_or_else(|e| e.into_inner());
+            (200, json!({
+                "ok": true,
+                "exportState": {
+                    "running": st.export_state.running,
+                    "progress": st.export_state.progress,
+                    "total": st.export_state.total,
+                    "status": st.export_state.status,
+                    "lastOutput": st.export_state.last_output,
+                    "error": st.export_state.error
+                },
+                "exportsDir": st.exports_dir.to_string_lossy(),
+                "revision": st.revision
+            }))
+        }
+        ("GET", "/api/drives") => {
+            let st = store.lock().unwrap_or_else(|e| e.into_inner());
+            (200, json!({
+                "ok": true,
+                "drives": list_available_drives(),
+                "exportsDir": st.exports_dir.to_string_lossy()
+            }))
+        }
+        ("GET", "/api/catalog") => {
+            let fe = fonts_shared.lock().unwrap_or_else(|e| e.into_inner());
+            let map_fonts = |list: &[crate::fonts::FontEntry]| -> Vec<Value> {
+                list.iter().map(|f| json!({ "id": f.id, "label": f.label, "group": f.group })).collect()
+            };
+            let filters: Vec<Value> = VIDEO_FILTERS.iter().map(|f| json!({ "id": f.id, "name": f.name, "category": f.category })).collect();
+            let tfx: Vec<Value> = TEXT_EFFECTS.iter().map(|f| json!({ "id": f.id, "name": f.name, "sample": f.sample })).collect();
+            (200, json!({
+                "ok": true,
+                "fonts": {
+                    "vietnamese": map_fonts(&fe.vietnamese),
+                    "english": map_fonts(&fe.english),
+                    "builtin": map_fonts(&fe.builtin),
+                    "svn": map_fonts(&fe.svn),
+                },
+                "videoFilters": filters,
+                "textEffects": tfx,
+                "transitions": [
+                    { "id": "none", "name": "Không" },
+                    { "id": "fade", "name": "Mờ dần" },
+                    { "id": "flash", "name": "Chớp sáng" },
+                    { "id": "zoom_in", "name": "Phóng vào" },
+                    { "id": "zoom_out", "name": "Thu ra" },
+                    { "id": "slide_left", "name": "Trượt trái" },
+                    { "id": "blur_in", "name": "Mờ → Rõ" }
+                ],
+                "audioFx": [
+                    { "id": "normal", "name": "Gốc" },
+                    { "id": "bass_boost", "name": "Tăng Bass" },
+                    { "id": "slowed_reverb", "name": "Vang Reverb" },
+                    { "id": "denoise", "name": "Lọc ồn" },
+                    { "id": "telephone", "name": "Radio" },
+                    { "id": "chipmunk", "name": "Cao (Sóc)" }
+                ]
+            }))
+        }
+        ("POST", "/api/project/replace") => {
+            let Some(proj_val) = body.get("project") else {
+                return (400, json!({ "ok": false, "error": "Missing project field" }));
+            };
+            match serde_json::from_value::<Project>(proj_val.clone()) {
+                Ok(p) => {
+                    let snap = body.get("snapshot").and_then(|v| v.as_bool()).unwrap_or(true);
+                    let mut st = store.lock().unwrap_or_else(|e| e.into_inner());
+                    if snap { st.snapshot_undo(); }
+                    st.project = p;
+                    st.persist();
+                    (200, json!({ "ok": true, "revision": st.revision }))
+                }
+                Err(e) => (400, json!({ "ok": false, "error": e.to_string() })),
+            }
+        }
+        ("POST", "/api/camera/preset") => {
+            let preset = body.get("preset").and_then(|v| v.as_str()).unwrap_or("beat_zoom_in");
+            let at_time = body.get("atTime").and_then(|v| v.as_f64()).unwrap_or(0.0);
+            let mut st = store.lock().unwrap_or_else(|e| e.into_inner());
+            st.snapshot_undo();
+            let markers = st.project.markers.clone();
+            let added = apply_camera_preset(&mut st.project.camera, preset, at_time, &markers);
+            st.persist();
+            (200, json!({ "ok": true, "added": added, "project": st.project, "revision": st.revision }))
+        }
+        ("POST", "/api/beats/detect") => {
+            let (clip_info, media_path) = {
+                let st = store.lock().unwrap_or_else(|e| e.into_inner());
+                let a_opt = st.project.audio_track.first().cloned();
+                if let Some(a) = a_opt {
+                    let mp = st.project.media.iter().find(|m| m.id == a.media_id).map(|m| m.path.clone());
+                    (Some((a.media_id, a.start, a.in_point, a.duration)), mp)
+                } else {
+                    (None, None)
+                }
+            };
+            let (Some((mid, start, in_pt, dur)), Some(mp)) = (clip_info, media_path) else {
+                return (400, json!({ "ok": false, "error": "Chưa có bản nhạc trên hàng A1 để bắt Beat" }));
+            };
+            match detect_beats_from_media(cache_dir, &mid, &mp, start, in_pt, dur) {
+                Some(beats) if !beats.is_empty() => {
+                    let cnt = beats.len();
+                    let mut st = store.lock().unwrap_or_else(|e| e.into_inner());
+                    st.snapshot_undo();
+                    st.project.markers = beats;
+                    st.persist();
+                    (200, json!({ "ok": true, "count": cnt, "project": st.project }))
+                }
+                _ => (400, json!({ "ok": false, "error": "Không tìm thấy nhịp Beat rõ ràng trong bản nhạc" })),
+            }
+        }
+        ("POST", "/api/audio/extract") => {
+            let id = body.get("id").and_then(|v| v.as_str()).unwrap_or("");
+            let mut st = store.lock().unwrap_or_else(|e| e.into_inner());
+            match st.extract_audio_from_video(id) {
+                Ok(aid) => (200, json!({ "ok": true, "audioId": aid, "project": st.project })),
+                Err(e) => (400, json!({ "ok": false, "error": e })),
+            }
+        }
+        ("POST", "/api/dialog/import-media") => {
+            let files = rfd::FileDialog::new()
+                .add_filter("Media (Video & Audio)", &["mp4", "mov", "mkv", "webm", "mp3", "wav", "m4a", "aac", "flac"])
+                .pick_files();
+            let Some(paths) = files else {
+                return (200, json!({ "ok": false, "cancelled": true }));
+            };
+            let mut items = Vec::new();
+            for p in paths {
+                if let Some(s) = p.to_str() {
+                    items.push(probe_media(s));
+                }
+            }
+            let added = items.len();
+            let mut st = store.lock().unwrap_or_else(|e| e.into_inner());
+            st.snapshot_undo();
+            st.project.media.extend(items);
+            st.persist();
+            (200, json!({ "ok": true, "added": added, "project": st.project }))
+        }
+        ("POST", "/api/dialog/pick-export-dir") => {
+            let cur = store.lock().unwrap_or_else(|e| e.into_inner()).exports_dir.clone();
+            let picked = rfd::FileDialog::new().set_directory(&cur).pick_folder();
+            let Some(dir) = picked else {
+                return (200, json!({ "ok": false, "cancelled": true }));
+            };
+            let mut st = store.lock().unwrap_or_else(|e| e.into_inner());
+            st.exports_dir = dir.clone();
+            st.save_exports_dir_pref();
+            (200, json!({ "ok": true, "exportsDir": dir.to_string_lossy() }))
+        }
+        ("POST", "/api/dialog/import-srt") => {
+            let picked = rfd::FileDialog::new()
+                .add_filter("Phụ đề SRT / LRC", &["srt", "lrc", "txt"])
+                .pick_file();
+            let Some(fp) = picked else {
+                return (200, json!({ "ok": false, "cancelled": true }));
+            };
+            let Ok(raw) = fs::read_to_string(&fp) else {
+                return (400, json!({ "ok": false, "error": "Không đọc được tệp phụ đề" }));
+            };
+            let cues = parse_srt_or_lrc(&raw);
+            let cnt = cues.len();
+            if cnt == 0 {
+                return (400, json!({ "ok": false, "error": "Tệp không có câu SRT/LRC hợp lệ" }));
+            }
+            let mut st = store.lock().unwrap_or_else(|e| e.into_inner());
+            st.snapshot_undo();
+            st.project.lyrics_track = cues;
+            st.persist();
+            (200, json!({ "ok": true, "count": cnt, "project": st.project }))
+        }
+        ("POST", "/api/dialog/export-srt") => {
+            let srt_text = {
+                let st = store.lock().unwrap_or_else(|e| e.into_inner());
+                export_srt(&st.project.lyrics_track)
+            };
+            let picked = rfd::FileDialog::new()
+                .set_file_name("lyrics.srt")
+                .add_filter("SubRip SRT", &["srt"])
+                .save_file();
+            let Some(fp) = picked else {
+                return (200, json!({ "ok": false, "cancelled": true }));
+            };
+            match fs::write(&fp, srt_text) {
+                Ok(()) => (200, json!({ "ok": true, "path": fp.to_string_lossy() })),
+                Err(e) => (500, json!({ "ok": false, "error": e.to_string() })),
+            }
+        }
+        ("POST", "/api/open-explorer") => {
+            let target = {
+                let st = store.lock().unwrap_or_else(|e| e.into_inner());
+                st.export_state.last_output.clone().unwrap_or_else(|| st.exports_dir.to_string_lossy().to_string())
+            };
+            let p = Path::new(&target);
+            if p.is_file() {
+                let _ = hidden_cmd("explorer.exe").arg(format!("/select,{}", p.display())).spawn();
+            } else if p.exists() {
+                let _ = hidden_cmd("explorer.exe").arg(p).spawn();
+            }
+            (200, json!({ "ok": true }))
+        }
+        ("POST", "/api/self-update") => {
+            spawn_self_update(Arc::clone(store), Arc::clone(repaint_ctx));
+            (202, json!({ "ok": true }))
         }
         ("POST", "/api/project/load") => {
             let id = body.get("id").and_then(|v| v.as_str()).unwrap_or("");
-            let mut st = store.lock().unwrap();
+            let mut st = store.lock().unwrap_or_else(|e| e.into_inner());
             match st.load_project(id) {
-                Ok(()) => (200, json!({ "ok": true, "project": st.project })),
+                Ok(()) => (200, json!({ "ok": true, "project": st.project, "revision": st.revision })),
                 Err(e) => (404, json!({ "ok": false, "error": e })),
             }
         }
@@ -90,7 +521,7 @@ fn handle_ipc_request(
             let name = body.get("name").and_then(|v| v.as_str()).unwrap_or("New Project");
             let aspect = body.get("aspect").and_then(|v| v.as_str()).unwrap_or("4:3");
             let (w, h) = aspect_dims(aspect);
-            let mut st = store.lock().unwrap();
+            let mut st = store.lock().unwrap_or_else(|e| e.into_inner());
             st.snapshot_undo();
             st.project = Project {
                 id: uid("proj"),
@@ -101,31 +532,33 @@ fn handle_ipc_request(
                 audio_track: vec![],
                 lyrics_track: vec![],
                 markers: vec![],
+                editor_mode: "capcut".into(),
+                camera: CameraTrack::default(),
             };
             st.persist();
             st.set_toast(format!("MCP: Tạo dự án {}", name), true);
-            (200, json!({ "ok": true, "project": st.project }))
+            (200, json!({ "ok": true, "project": st.project, "revision": st.revision }))
         }
         ("POST", "/api/undo") => {
-            let mut st = store.lock().unwrap();
+            let mut st = store.lock().unwrap_or_else(|e| e.into_inner());
             let ok = st.undo();
-            (200, json!({ "ok": ok, "project": st.project }))
+            (200, json!({ "ok": ok, "project": st.project, "revision": st.revision }))
         }
         ("POST", "/api/redo") => {
-            let mut st = store.lock().unwrap();
+            let mut st = store.lock().unwrap_or_else(|e| e.into_inner());
             let ok = st.redo();
-            (200, json!({ "ok": ok, "project": st.project }))
+            (200, json!({ "ok": ok, "project": st.project, "revision": st.revision }))
         }
         ("POST", "/api/media/import") => {
             let p = body.get("path").and_then(|v| v.as_str()).unwrap_or("");
-            if p.is_empty() || !std::path::Path::new(p).exists() {
+            if p.is_empty() || !Path::new(p).exists() {
                 return (400, json!({ "ok": false, "error": format!("File not found: {}", p) }));
             }
             let mut item = probe_media(p);
             if let Some(n) = body.get("name").and_then(|v| v.as_str()) {
                 item.name = n.into();
             }
-            let mut st = store.lock().unwrap();
+            let mut st = store.lock().unwrap_or_else(|e| e.into_inner());
             st.snapshot_undo();
             st.project.media.push(item.clone());
             st.persist();
@@ -140,7 +573,7 @@ fn handle_ipc_request(
                 return (400, json!({ "ok": false, "error": "Không đọc được dòng SRT/LRC nào" }));
             }
             let cnt = cues.len();
-            let mut st = store.lock().unwrap();
+            let mut st = store.lock().unwrap_or_else(|e| e.into_inner());
             st.snapshot_undo();
             if replace {
                 st.project.lyrics_track = cues;
@@ -154,7 +587,7 @@ fn handle_ipc_request(
         ("POST", "/api/preview-frame") => {
             let time = body.get("time").and_then(|v| v.as_f64()).unwrap_or(0.0);
             let (proj, exports_dir) = {
-                let st = store.lock().unwrap();
+                let st = store.lock().unwrap_or_else(|e| e.into_inner());
                 (st.project.clone(), st.exports_dir.clone())
             };
             let ts = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map(|d| d.as_millis()).unwrap_or(0);
@@ -165,22 +598,21 @@ fn handle_ipc_request(
                 Err(e) => (500, json!({ "ok": false, "error": e })),
             }
         }
-        ("GET", "/api/adb/videos") => {
-            match adb_list_phone_videos(15) {
-                Ok(vids) => {
-                    let list: Vec<Value> = vids.iter().map(|v| json!({
-                        "name": v.name, "remotePath": v.remote_path, "durationSec": v.duration_sec, "sizeMB": v.size_mb
-                    })).collect();
-                    (200, json!({ "ok": true, "videos": list }))
-                }
-                Err(e) => (400, json!({ "ok": false, "error": e })),
+        ("GET", "/api/adb/videos") => match adb_list_phone_videos(15) {
+            Ok(vids) => {
+                let list: Vec<Value> = vids
+                    .iter()
+                    .map(|v| json!({ "name": v.name, "remotePath": v.remote_path, "durationSec": v.duration_sec, "sizeMB": v.size_mb }))
+                    .collect();
+                (200, json!({ "ok": true, "videos": list }))
             }
-        }
+            Err(e) => (400, json!({ "ok": false, "error": e })),
+        },
         ("POST", "/api/adb/pull") => {
             let rp = body.get("remotePath").and_then(|v| v.as_str()).unwrap_or("");
             match adb_pull_phone_video(rp, uploads_dir) {
                 Ok(item) => {
-                    let mut st = store.lock().unwrap();
+                    let mut st = store.lock().unwrap_or_else(|e| e.into_inner());
                     st.snapshot_undo();
                     st.project.media.push(item.clone());
                     st.persist();
@@ -232,7 +664,7 @@ fn handle_ipc_request(
 }
 
 fn handle_action(action: &str, payload: &Value, store: &Arc<Mutex<ProjectStore>>) -> (u16, Value) {
-    let mut st = store.lock().unwrap();
+    let mut st = store.lock().unwrap_or_else(|e| e.into_inner());
     match action {
         "set_settings" => {
             st.snapshot_undo();
@@ -249,6 +681,39 @@ fn handle_action(action: &str, payload: &Value, store: &Arc<Mutex<ProjectStore>>
             st.persist();
             st.set_toast("MCP: Cập nhật cài đặt", true);
             (200, json!({ "ok": true, "result": st.project.settings }))
+        }
+        "set_camera_keyframe" => {
+            let kf = CameraKeyframe {
+                time: payload.get("time").and_then(|v| v.as_f64()).unwrap_or(0.0).max(0.0),
+                x: payload.get("x").and_then(|v| v.as_f64()).unwrap_or(0.0),
+                y: payload.get("y").and_then(|v| v.as_f64()).unwrap_or(0.0),
+                z: payload.get("z").and_then(|v| v.as_f64()).unwrap_or(1.0),
+                rotation: payload.get("rotation").and_then(|v| v.as_f64()).unwrap_or(0.0),
+                bezier: payload
+                    .get("bezier")
+                    .and_then(|v| v.as_array())
+                    .filter(|a| a.len() == 4)
+                    .map(|a| [
+                        a[0].as_f64().unwrap_or(0.25),
+                        a[1].as_f64().unwrap_or(0.1),
+                        a[2].as_f64().unwrap_or(0.25),
+                        a[3].as_f64().unwrap_or(1.0),
+                    ])
+                    .unwrap_or([0.16, 1.0, 0.30, 1.0]),
+            };
+            st.snapshot_undo();
+            upsert_camera_keyframe(&mut st.project.camera, kf.clone());
+            st.persist();
+            (200, json!({ "ok": true, "keyframe": kf }))
+        }
+        "camera_preset" => {
+            let preset = payload.get("preset").and_then(|v| v.as_str()).unwrap_or("beat_zoom_in");
+            let at = payload.get("atTime").and_then(|v| v.as_f64()).unwrap_or(0.0);
+            st.snapshot_undo();
+            let markers = st.project.markers.clone();
+            let added = apply_camera_preset(&mut st.project.camera, preset, at, &markers);
+            st.persist();
+            (200, json!({ "ok": true, "added": added }))
         }
         "add_video_clip" => {
             let mid = payload.get("mediaId").and_then(|v| v.as_str()).unwrap_or("");
@@ -411,12 +876,8 @@ fn handle_action(action: &str, payload: &Value, store: &Arc<Mutex<ProjectStore>>
         }
         "add_lyric_cue" => {
             let mut val = payload.clone();
-            if val.get("id").is_none() {
-                val["id"] = json!(uid("l"));
-            }
-            if val.get("tokens").is_none() {
-                val["tokens"] = json!([default_token("Lời mới", 0.0)]);
-            }
+            if val.get("id").is_none() { val["id"] = json!(uid("l")); }
+            if val.get("tokens").is_none() { val["tokens"] = json!([default_token("Lời mới", 0.0)]); }
             match serde_json::from_value::<LyricCue>(val) {
                 Ok(mut cue) => {
                     if cue.label.is_empty() {
@@ -469,15 +930,19 @@ pub fn run_mcp_stdio(
     builtin_fonts_dir: PathBuf,
     svn_fonts_dir: PathBuf,
     uploads_dir: PathBuf,
+    cache_dir: PathBuf,
 ) {
     let store = Arc::new(Mutex::new(ProjectStore::new(projects_dir, exports_dir)));
     let dummy_ctx = Arc::new(Mutex::new(None));
+    let fonts_shared = Arc::new(Mutex::new(FontEngine::new(&builtin_fonts_dir, &svn_fonts_dir)));
     let stdin = io::stdin();
     let mut stdout = io::stdout();
 
     let tools = json!([
         { "name": "get_project_state", "description": "Read the VibeCut Rust project state.", "inputSchema": { "type": "object", "properties": {} } },
         { "name": "preview_frame", "description": "Render a single composite PNG frame at timestamp (sec) in native Rust.", "inputSchema": { "type": "object", "required": ["time"], "properties": { "time": { "type": "number" } } } },
+        { "name": "set_camera_keyframe", "description": "Add or update an Alight Motion 2.5D Camera keyframe (time, x, y, z, rotation, bezier).", "inputSchema": { "type": "object", "required": ["time"], "properties": { "time": { "type": "number" }, "x": { "type": "number" }, "y": { "type": "number" }, "z": { "type": "number" }, "rotation": { "type": "number" } } } },
+        { "name": "camera_preset", "description": "Apply a 1-click Alight Motion 2.5D Camera preset (beat_zoom_in, zoom_out_reveal, pull_far, pan_left_right, pan_right_left, pan_up_down, dutch_beat, handheld_float, auto_beat_cam).", "inputSchema": { "type": "object", "required": ["preset"], "properties": { "preset": { "type": "string" }, "atTime": { "type": "number" } } } },
         { "name": "set_animation", "description": "Set In/Out/Loop animations on a Lyric cue.", "inputSchema": { "type": "object", "required": ["itemId"], "properties": { "itemId": { "type": "string" }, "animIn": { "type": "string" }, "animOut": { "type": "string" }, "animLoop": { "type": "string" } } } },
         { "name": "split_video_clip", "description": "Split any Video, Lyric, or Audio item at timestamp.", "inputSchema": { "type": "object", "required": ["id", "atTime"], "properties": { "id": { "type": "string" }, "atTime": { "type": "number" } } } },
         { "name": "duplicate_item", "description": "Duplicate any timeline item.", "inputSchema": { "type": "object", "required": ["id"], "properties": { "id": { "type": "string" } } } },
@@ -503,13 +968,12 @@ pub fn run_mcp_stdio(
             "initialize" => json!({
                 "protocolVersion": "2024-11-05",
                 "capabilities": { "tools": {} },
-                "serverInfo": { "name": "vibecut-rust", "version": "1.0.0" }
+                "serverInfo": { "name": "vibecut-rust", "version": "2.0.0" }
             }),
             "tools/list" => json!({ "tools": tools }),
             "tools/call" => {
                 let name = params.get("name").and_then(|v| v.as_str()).unwrap_or("");
                 let args = params.get("arguments").cloned().unwrap_or(json!({}));
-                // Route directly to local handler (or live window if running)
                 let (m, ep, b) = match name {
                     "get_project_state" => ("GET", "/api/project", json!({})),
                     "preview_frame" => ("POST", "/api/preview-frame", args),
@@ -522,7 +986,9 @@ pub fn run_mcp_stdio(
                     other => ("POST", "/api/action", json!({ "action": other, "payload": args })),
                 };
                 let out = try_forward_to_live_window(m, ep, &b).unwrap_or_else(|| {
-                    let (_, local_out) = handle_ipc_request(m, ep, &b, &store, &builtin_fonts_dir, &svn_fonts_dir, &uploads_dir, &dummy_ctx);
+                    let (_, local_out) = handle_ipc_request(
+                        m, ep, &b, &store, &builtin_fonts_dir, &svn_fonts_dir, &uploads_dir, &cache_dir, &dummy_ctx, &fonts_shared,
+                    );
                     local_out
                 });
                 json!({ "content": [{ "type": "text", "text": serde_json::to_string_pretty(&out).unwrap_or_default() }] })
@@ -538,9 +1004,7 @@ pub fn run_mcp_stdio(
     }
 }
 
-/// Forward an MCP tool call to the running VibeCut GUI window if its live IPC server is reachable.
 fn try_forward_to_live_window(method: &str, path: &str, body: &Value) -> Option<Value> {
-    use std::io::Read;
     use std::net::{SocketAddr, TcpStream};
     use std::time::Duration;
 

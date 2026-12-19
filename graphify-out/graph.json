@@ -1,0 +1,4945 @@
+{
+  "directed": true,
+  "nodes": [
+    {
+      "id": "mod:fonts",
+      "label": "mod fonts",
+      "kind": "module",
+      "source_file": "src/fonts.rs",
+      "line": 1
+    },
+    {
+      "id": "fonts::FontEntry",
+      "label": "FontEntry",
+      "kind": "struct",
+      "source_file": "src/fonts.rs",
+      "line": 8
+    },
+    {
+      "id": "fonts::TextEffectInfo",
+      "label": "TextEffectInfo",
+      "kind": "struct",
+      "source_file": "src/fonts.rs",
+      "line": 18
+    },
+    {
+      "id": "fonts::FontEngine",
+      "label": "FontEngine",
+      "kind": "struct",
+      "source_file": "src/fonts.rs",
+      "line": 43
+    },
+    {
+      "id": "fonts::fn::new",
+      "label": "new",
+      "kind": "function",
+      "source_file": "src/fonts.rs",
+      "line": 53
+    },
+    {
+      "id": "fonts::fn::load_ui_vietnamese_font_bytes",
+      "label": "load_ui_vietnamese_font_bytes",
+      "kind": "function",
+      "source_file": "src/fonts.rs",
+      "line": 189
+    },
+    {
+      "id": "fonts::fn::load_ui_jp_font_bytes",
+      "label": "load_ui_jp_font_bytes",
+      "kind": "function",
+      "source_file": "src/fonts.rs",
+      "line": 203
+    },
+    {
+      "id": "fonts::fn::font_path",
+      "label": "font_path",
+      "kind": "function",
+      "source_file": "src/fonts.rs",
+      "line": 223
+    },
+    {
+      "id": "fonts::fn::ensure_loaded",
+      "label": "ensure_loaded",
+      "kind": "function",
+      "source_file": "src/fonts.rs",
+      "line": 227
+    },
+    {
+      "id": "fonts::fn::measure_str",
+      "label": "measure_str",
+      "kind": "function",
+      "source_file": "src/fonts.rs",
+      "line": 252
+    },
+    {
+      "id": "fonts::fn::pick_font_for_char",
+      "label": "pick_font_for_char",
+      "kind": "function",
+      "source_file": "src/fonts.rs",
+      "line": 267
+    },
+    {
+      "id": "fonts::fn::render_lyrics_onto",
+      "label": "render_lyrics_onto",
+      "kind": "function",
+      "source_file": "src/fonts.rs",
+      "line": 281
+    },
+    {
+      "id": "fonts::fn::render_one_cue",
+      "label": "render_one_cue",
+      "kind": "function",
+      "source_file": "src/fonts.rs",
+      "line": 308
+    },
+    {
+      "id": "fonts::fn::draw_token",
+      "label": "draw_token",
+      "kind": "function",
+      "source_file": "src/fonts.rs",
+      "line": 490
+    },
+    {
+      "id": "fonts::fn::draw_styled_text",
+      "label": "draw_styled_text",
+      "kind": "function",
+      "source_file": "src/fonts.rs",
+      "line": 520
+    },
+    {
+      "id": "fonts::PlacedGlyph",
+      "label": "PlacedGlyph",
+      "kind": "struct",
+      "source_file": "src/fonts.rs",
+      "line": 545
+    },
+    {
+      "id": "fonts::fn::lerp_rgb",
+      "label": "lerp_rgb",
+      "kind": "function",
+      "source_file": "src/fonts.rs",
+      "line": 817
+    },
+    {
+      "id": "fonts::fn::box_blur_h",
+      "label": "box_blur_h",
+      "kind": "function",
+      "source_file": "src/fonts.rs",
+      "line": 826
+    },
+    {
+      "id": "fonts::fn::box_blur_v",
+      "label": "box_blur_v",
+      "kind": "function",
+      "source_file": "src/fonts.rs",
+      "line": 843
+    },
+    {
+      "id": "fonts::fn::dilate_mask",
+      "label": "dilate_mask",
+      "kind": "function",
+      "source_file": "src/fonts.rs",
+      "line": 859
+    },
+    {
+      "id": "fonts::fn::blit_mask",
+      "label": "blit_mask",
+      "kind": "function",
+      "source_file": "src/fonts.rs",
+      "line": 885
+    },
+    {
+      "id": "fonts::fn::blend_pixel",
+      "label": "blend_pixel",
+      "kind": "function",
+      "source_file": "src/fonts.rs",
+      "line": 944
+    },
+    {
+      "id": "fonts::fn::blur_rgba_alpha",
+      "label": "blur_rgba_alpha",
+      "kind": "function",
+      "source_file": "src/fonts.rs",
+      "line": 966
+    },
+    {
+      "id": "fonts::fn::composite_layer_rotated",
+      "label": "composite_layer_rotated",
+      "kind": "function",
+      "source_file": "src/fonts.rs",
+      "line": 1025
+    },
+    {
+      "id": "fonts::fn::draw_rounded_rect",
+      "label": "draw_rounded_rect",
+      "kind": "function",
+      "source_file": "src/fonts.rs",
+      "line": 1084
+    },
+    {
+      "id": "fonts::fn::english_fonts_and_all_text_effects_render",
+      "label": "english_fonts_and_all_text_effects_render",
+      "kind": "function",
+      "source_file": "src/fonts.rs",
+      "line": 1120
+    },
+    {
+      "id": "fonts::fn::lyric_rotation_blur_and_resolution_scaling_render",
+      "label": "lyric_rotation_blur_and_resolution_scaling_render",
+      "kind": "function",
+      "source_file": "src/fonts.rs",
+      "line": 1144
+    },
+    {
+      "id": "mod:main",
+      "label": "mod main",
+      "kind": "module",
+      "source_file": "src/main.rs",
+      "line": 1
+    },
+    {
+      "id": "main::fn::resolve_paths",
+      "label": "resolve_paths",
+      "kind": "function",
+      "source_file": "src/main.rs",
+      "line": 16
+    },
+    {
+      "id": "main::fn::find_edge_app_browser",
+      "label": "find_edge_app_browser",
+      "kind": "function",
+      "source_file": "src/main.rs",
+      "line": 56
+    },
+    {
+      "id": "main::fn::launch_hybrid_app_window",
+      "label": "launch_hybrid_app_window",
+      "kind": "function",
+      "source_file": "src/main.rs",
+      "line": 71
+    },
+    {
+      "id": "main::fn::main",
+      "label": "main",
+      "kind": "function",
+      "source_file": "src/main.rs",
+      "line": 97
+    },
+    {
+      "id": "main::fn::build_window_icon",
+      "label": "build_window_icon",
+      "kind": "function",
+      "source_file": "src/main.rs",
+      "line": 181
+    },
+    {
+      "id": "mod:mcp",
+      "label": "mod mcp",
+      "kind": "module",
+      "source_file": "src/mcp.rs",
+      "line": 1
+    },
+    {
+      "id": "mcp::fn::start_live_ipc_server",
+      "label": "start_live_ipc_server",
+      "kind": "function",
+      "source_file": "src/mcp.rs",
+      "line": 27
+    },
+    {
+      "id": "mcp::fn::percent_decode",
+      "label": "percent_decode",
+      "kind": "function",
+      "source_file": "src/mcp.rs",
+      "line": 58
+    },
+    {
+      "id": "mcp::fn::query_param",
+      "label": "query_param",
+      "kind": "function",
+      "source_file": "src/mcp.rs",
+      "line": 78
+    },
+    {
+      "id": "mcp::fn::content_type_for_path",
+      "label": "content_type_for_path",
+      "kind": "function",
+      "source_file": "src/mcp.rs",
+      "line": 90
+    },
+    {
+      "id": "mcp::fn::send_text",
+      "label": "send_text",
+      "kind": "function",
+      "source_file": "src/mcp.rs",
+      "line": 109
+    },
+    {
+      "id": "mcp::fn::send_bytes",
+      "label": "send_bytes",
+      "kind": "function",
+      "source_file": "src/mcp.rs",
+      "line": 117
+    },
+    {
+      "id": "mcp::fn::serve_media_range",
+      "label": "serve_media_range",
+      "kind": "function",
+      "source_file": "src/mcp.rs",
+      "line": 125
+    },
+    {
+      "id": "mcp::fn::serve_http_request",
+      "label": "serve_http_request",
+      "kind": "function",
+      "source_file": "src/mcp.rs",
+      "line": 175
+    },
+    {
+      "id": "mcp::fn::handle_ipc_request",
+      "label": "handle_ipc_request",
+      "kind": "function",
+      "source_file": "src/mcp.rs",
+      "line": 283
+    },
+    {
+      "id": "mcp::fn::handle_action",
+      "label": "handle_action",
+      "kind": "function",
+      "source_file": "src/mcp.rs",
+      "line": 666
+    },
+    {
+      "id": "mcp::fn::run_mcp_stdio",
+      "label": "run_mcp_stdio",
+      "kind": "function",
+      "source_file": "src/mcp.rs",
+      "line": 927
+    },
+    {
+      "id": "mcp::fn::try_forward_to_live_window",
+      "label": "try_forward_to_live_window",
+      "kind": "function",
+      "source_file": "src/mcp.rs",
+      "line": 1007
+    },
+    {
+      "id": "mod:media",
+      "label": "mod media",
+      "kind": "module",
+      "source_file": "src/media.rs",
+      "line": 1
+    },
+    {
+      "id": "media::fn::list_available_drives",
+      "label": "list_available_drives",
+      "kind": "function",
+      "source_file": "src/media.rs",
+      "line": 19
+    },
+    {
+      "id": "media::fn::probe_encoder_works",
+      "label": "probe_encoder_works",
+      "kind": "function",
+      "source_file": "src/media.rs",
+      "line": 37
+    },
+    {
+      "id": "media::fn::detect_hw_encoder",
+      "label": "detect_hw_encoder",
+      "kind": "function",
+      "source_file": "src/media.rs",
+      "line": 55
+    },
+    {
+      "id": "media::fn::build_encoder_args",
+      "label": "build_encoder_args",
+      "kind": "function",
+      "source_file": "src/media.rs",
+      "line": 77
+    },
+    {
+      "id": "media::fn::hidden_cmd",
+      "label": "hidden_cmd",
+      "kind": "function",
+      "source_file": "src/media.rs",
+      "line": 173
+    },
+    {
+      "id": "media::fn::find_winget_ffmpeg_tool",
+      "label": "find_winget_ffmpeg_tool",
+      "kind": "function",
+      "source_file": "src/media.rs",
+      "line": 180
+    },
+    {
+      "id": "media::fn::ffmpeg_bin",
+      "label": "ffmpeg_bin",
+      "kind": "function",
+      "source_file": "src/media.rs",
+      "line": 204
+    },
+    {
+      "id": "media::fn::ffprobe_bin",
+      "label": "ffprobe_bin",
+      "kind": "function",
+      "source_file": "src/media.rs",
+      "line": 213
+    },
+    {
+      "id": "media::fn::adb_bin",
+      "label": "adb_bin",
+      "kind": "function",
+      "source_file": "src/media.rs",
+      "line": 222
+    },
+    {
+      "id": "media::fn::probe_media",
+      "label": "probe_media",
+      "kind": "function",
+      "source_file": "src/media.rs",
+      "line": 227
+    },
+    {
+      "id": "media::DecodedFrame",
+      "label": "DecodedFrame",
+      "kind": "struct",
+      "source_file": "src/media.rs",
+      "line": 274
+    },
+    {
+      "id": "media::DecodeRequest",
+      "label": "DecodeRequest",
+      "kind": "struct",
+      "source_file": "src/media.rs",
+      "line": 283
+    },
+    {
+      "id": "media::VideoDecoder",
+      "label": "VideoDecoder",
+      "kind": "struct",
+      "source_file": "src/media.rs",
+      "line": 295
+    },
+    {
+      "id": "media::fn::new",
+      "label": "new",
+      "kind": "function",
+      "source_file": "src/media.rs",
+      "line": 310
+    },
+    {
+      "id": "media::fn::request",
+      "label": "request",
+      "kind": "function",
+      "source_file": "src/media.rs",
+      "line": 458
+    },
+    {
+      "id": "media::fn::current_frame",
+      "label": "current_frame",
+      "kind": "function",
+      "source_file": "src/media.rs",
+      "line": 493
+    },
+    {
+      "id": "media::fn::drop",
+      "label": "drop",
+      "kind": "function",
+      "source_file": "src/media.rs",
+      "line": 499
+    },
+    {
+      "id": "media::fn::decode_single_frame_rgba",
+      "label": "decode_single_frame_rgba",
+      "kind": "function",
+      "source_file": "src/media.rs",
+      "line": 504
+    },
+    {
+      "id": "media::ThumbnailCache",
+      "label": "ThumbnailCache",
+      "kind": "struct",
+      "source_file": "src/media.rs",
+      "line": 531
+    },
+    {
+      "id": "media::fn::new",
+      "label": "new",
+      "kind": "function",
+      "source_file": "src/media.rs",
+      "line": 537
+    },
+    {
+      "id": "media::fn::request",
+      "label": "request",
+      "kind": "function",
+      "source_file": "src/media.rs",
+      "line": 544
+    },
+    {
+      "id": "media::fn::take_ready",
+      "label": "take_ready",
+      "kind": "function",
+      "source_file": "src/media.rs",
+      "line": 572
+    },
+    {
+      "id": "media::VideoFilterInfo",
+      "label": "VideoFilterInfo",
+      "kind": "struct",
+      "source_file": "src/media.rs",
+      "line": 578
+    },
+    {
+      "id": "media::fn::video_filter_label",
+      "label": "video_filter_label",
+      "kind": "function",
+      "source_file": "src/media.rs",
+      "line": 607
+    },
+    {
+      "id": "media::fn::apply_color_filter_pixel",
+      "label": "apply_color_filter_pixel",
+      "kind": "function",
+      "source_file": "src/media.rs",
+      "line": 612
+    },
+    {
+      "id": "media::fn::box_blur_rgba",
+      "label": "box_blur_rgba",
+      "kind": "function",
+      "source_file": "src/media.rs",
+      "line": 730
+    },
+    {
+      "id": "media::fn::apply_video_fx_rgba",
+      "label": "apply_video_fx_rgba",
+      "kind": "function",
+      "source_file": "src/media.rs",
+      "line": 786
+    },
+    {
+      "id": "media::fn::apply_video_fx_rgba_opts",
+      "label": "apply_video_fx_rgba_opts",
+      "kind": "function",
+      "source_file": "src/media.rs",
+      "line": 790
+    },
+    {
+      "id": "media::AudioEngine",
+      "label": "AudioEngine",
+      "kind": "struct",
+      "source_file": "src/media.rs",
+      "line": 1009
+    },
+    {
+      "id": "media::fn::new",
+      "label": "new",
+      "kind": "function",
+      "source_file": "src/media.rs",
+      "line": 1021
+    },
+    {
+      "id": "media::fn::ensure_prepared",
+      "label": "ensure_prepared",
+      "kind": "function",
+      "source_file": "src/media.rs",
+      "line": 1039
+    },
+    {
+      "id": "media::fn::get_peaks",
+      "label": "get_peaks",
+      "kind": "function",
+      "source_file": "src/media.rs",
+      "line": 1081
+    },
+    {
+      "id": "media::fn::start_playback",
+      "label": "start_playback",
+      "kind": "function",
+      "source_file": "src/media.rs",
+      "line": 1085
+    },
+    {
+      "id": "media::fn::update_volume",
+      "label": "update_volume",
+      "kind": "function",
+      "source_file": "src/media.rs",
+      "line": 1128
+    },
+    {
+      "id": "media::fn::current_clip_id",
+      "label": "current_clip_id",
+      "kind": "function",
+      "source_file": "src/media.rs",
+      "line": 1134
+    },
+    {
+      "id": "media::fn::stop",
+      "label": "stop",
+      "kind": "function",
+      "source_file": "src/media.rs",
+      "line": 1138
+    },
+    {
+      "id": "media::fn::detect_beats",
+      "label": "detect_beats",
+      "kind": "function",
+      "source_file": "src/media.rs",
+      "line": 1146
+    },
+    {
+      "id": "media::fn::detect_beats_in_pcm",
+      "label": "detect_beats_in_pcm",
+      "kind": "function",
+      "source_file": "src/media.rs",
+      "line": 1155
+    },
+    {
+      "id": "media::fn::find_wav_data_chunk_file",
+      "label": "find_wav_data_chunk_file",
+      "kind": "function",
+      "source_file": "src/media.rs",
+      "line": 1218
+    },
+    {
+      "id": "media::fn::find_wav_data_chunk_bytes",
+      "label": "find_wav_data_chunk_bytes",
+      "kind": "function",
+      "source_file": "src/media.rs",
+      "line": 1248
+    },
+    {
+      "id": "media::fn::ensure_cached_wav",
+      "label": "ensure_cached_wav",
+      "kind": "function",
+      "source_file": "src/media.rs",
+      "line": 1266
+    },
+    {
+      "id": "media::fn::detect_beats_from_media",
+      "label": "detect_beats_from_media",
+      "kind": "function",
+      "source_file": "src/media.rs",
+      "line": 1286
+    },
+    {
+      "id": "media::fn::compute_wav_peaks",
+      "label": "compute_wav_peaks",
+      "kind": "function",
+      "source_file": "src/media.rs",
+      "line": 1293
+    },
+    {
+      "id": "media::fn::video_source_time",
+      "label": "video_source_time",
+      "kind": "function",
+      "source_file": "src/media.rs",
+      "line": 1327
+    },
+    {
+      "id": "media::fn::media_has_audio",
+      "label": "media_has_audio",
+      "kind": "function",
+      "source_file": "src/media.rs",
+      "line": 1337
+    },
+    {
+      "id": "media::fn::mirror_coord",
+      "label": "mirror_coord",
+      "kind": "function",
+      "source_file": "src/media.rs",
+      "line": 1346
+    },
+    {
+      "id": "media::fn::sample_bilinear_rgba",
+      "label": "sample_bilinear_rgba",
+      "kind": "function",
+      "source_file": "src/media.rs",
+      "line": 1360
+    },
+    {
+      "id": "media::fn::apply_camera_layer_rgba",
+      "label": "apply_camera_layer_rgba",
+      "kind": "function",
+      "source_file": "src/media.rs",
+      "line": 1400
+    },
+    {
+      "id": "media::CamPose",
+      "label": "CamPose",
+      "kind": "struct",
+      "source_file": "src/media.rs",
+      "line": 1424
+    },
+    {
+      "id": "media::fn::composite_camera_and_lyrics",
+      "label": "composite_camera_and_lyrics",
+      "kind": "function",
+      "source_file": "src/media.rs",
+      "line": 1516
+    },
+    {
+      "id": "media::fn::render_preview_frame_png_bytes",
+      "label": "render_preview_frame_png_bytes",
+      "kind": "function",
+      "source_file": "src/media.rs",
+      "line": 1545
+    },
+    {
+      "id": "media::fn::render_preview_frame_png",
+      "label": "render_preview_frame_png",
+      "kind": "function",
+      "source_file": "src/media.rs",
+      "line": 1590
+    },
+    {
+      "id": "media::fn::spawn_export_job",
+      "label": "spawn_export_job",
+      "kind": "function",
+      "source_file": "src/media.rs",
+      "line": 1597
+    },
+    {
+      "id": "media::fn::run_native_export",
+      "label": "run_native_export",
+      "kind": "function",
+      "source_file": "src/media.rs",
+      "line": 1701
+    },
+    {
+      "id": "media::fn::spawn_base_video_pipe",
+      "label": "spawn_base_video_pipe",
+      "kind": "function",
+      "source_file": "src/media.rs",
+      "line": 1847
+    },
+    {
+      "id": "media::fn::build_base_audio_m4a",
+      "label": "build_base_audio_m4a",
+      "kind": "function",
+      "source_file": "src/media.rs",
+      "line": 1928
+    },
+    {
+      "id": "media::PhoneVideo",
+      "label": "PhoneVideo",
+      "kind": "struct",
+      "source_file": "src/media.rs",
+      "line": 2023
+    },
+    {
+      "id": "media::fn::adb_list_phone_videos",
+      "label": "adb_list_phone_videos",
+      "kind": "function",
+      "source_file": "src/media.rs",
+      "line": 2030
+    },
+    {
+      "id": "media::fn::adb_pull_phone_video",
+      "label": "adb_pull_phone_video",
+      "kind": "function",
+      "source_file": "src/media.rs",
+      "line": 2067
+    },
+    {
+      "id": "media::fn::spawn_self_update",
+      "label": "spawn_self_update",
+      "kind": "function",
+      "source_file": "src/media.rs",
+      "line": 2094
+    },
+    {
+      "id": "media::fn::parses_wav_data_chunk_after_ffmpeg_list_metadata",
+      "label": "parses_wav_data_chunk_after_ffmpeg_list_metadata",
+      "kind": "function",
+      "source_file": "src/media.rs",
+      "line": 2144
+    },
+    {
+      "id": "media::fn::all_video_filters_transform_pixels_cleanly",
+      "label": "all_video_filters_transform_pixels_cleanly",
+      "kind": "function",
+      "source_file": "src/media.rs",
+      "line": 2196
+    },
+    {
+      "id": "media::fn::rgb_glitch_video_keyframes_and_reverse_time_work",
+      "label": "rgb_glitch_video_keyframes_and_reverse_time_work",
+      "kind": "function",
+      "source_file": "src/media.rs",
+      "line": 2229
+    },
+    {
+      "id": "media::fn::encoder_args_and_drive_listing_work",
+      "label": "encoder_args_and_drive_listing_work",
+      "kind": "function",
+      "source_file": "src/media.rs",
+      "line": 2300
+    },
+    {
+      "id": "media::fn::camera_25d_transform_parallax_and_motion_blur_render_cleanly",
+      "label": "camera_25d_transform_parallax_and_motion_blur_render_cleanly",
+      "kind": "function",
+      "source_file": "src/media.rs",
+      "line": 2322
+    },
+    {
+      "id": "mod:model",
+      "label": "mod model",
+      "kind": "module",
+      "source_file": "src/model.rs",
+      "line": 1
+    },
+    {
+      "id": "model::ProjectSettings",
+      "label": "ProjectSettings",
+      "kind": "struct",
+      "source_file": "src/model.rs",
+      "line": 10
+    },
+    {
+      "id": "model::fn::def_width",
+      "label": "def_width",
+      "kind": "function",
+      "source_file": "src/model.rs",
+      "line": 23
+    },
+    {
+      "id": "model::fn::def_height",
+      "label": "def_height",
+      "kind": "function",
+      "source_file": "src/model.rs",
+      "line": 24
+    },
+    {
+      "id": "model::fn::def_fps",
+      "label": "def_fps",
+      "kind": "function",
+      "source_file": "src/model.rs",
+      "line": 25
+    },
+    {
+      "id": "model::fn::def_aspect",
+      "label": "def_aspect",
+      "kind": "function",
+      "source_file": "src/model.rs",
+      "line": 26
+    },
+    {
+      "id": "model::fn::def_one_f64",
+      "label": "def_one_f64",
+      "kind": "function",
+      "source_file": "src/model.rs",
+      "line": 27
+    },
+    {
+      "id": "model::fn::def_filter_intensity",
+      "label": "def_filter_intensity",
+      "kind": "function",
+      "source_file": "src/model.rs",
+      "line": 28
+    },
+    {
+      "id": "model::fn::def_true",
+      "label": "def_true",
+      "kind": "function",
+      "source_file": "src/model.rs",
+      "line": 29
+    },
+    {
+      "id": "model::fn::def_normal",
+      "label": "def_normal",
+      "kind": "function",
+      "source_file": "src/model.rs",
+      "line": 30
+    },
+    {
+      "id": "model::fn::def_none",
+      "label": "def_none",
+      "kind": "function",
+      "source_file": "src/model.rs",
+      "line": 31
+    },
+    {
+      "id": "model::fn::def_line",
+      "label": "def_line",
+      "kind": "function",
+      "source_file": "src/model.rs",
+      "line": 32
+    },
+    {
+      "id": "model::fn::def_sans",
+      "label": "def_sans",
+      "kind": "function",
+      "source_file": "src/model.rs",
+      "line": 33
+    },
+    {
+      "id": "model::fn::def_black",
+      "label": "def_black",
+      "kind": "function",
+      "source_file": "src/model.rs",
+      "line": 34
+    },
+    {
+      "id": "model::fn::def_base_size",
+      "label": "def_base_size",
+      "kind": "function",
+      "source_file": "src/model.rs",
+      "line": 35
+    },
+    {
+      "id": "model::fn::def_plate_radius",
+      "label": "def_plate_radius",
+      "kind": "function",
+      "source_file": "src/model.rs",
+      "line": 36
+    },
+    {
+      "id": "model::fn::def_anim_dur",
+      "label": "def_anim_dur",
+      "kind": "function",
+      "source_file": "src/model.rs",
+      "line": 37
+    },
+    {
+      "id": "model::fn::def_editor_mode",
+      "label": "def_editor_mode",
+      "kind": "function",
+      "source_file": "src/model.rs",
+      "line": 38
+    },
+    {
+      "id": "model::fn::def_bezier",
+      "label": "def_bezier",
+      "kind": "function",
+      "source_file": "src/model.rs",
+      "line": 39
+    },
+    {
+      "id": "model::fn::def_parallax",
+      "label": "def_parallax",
+      "kind": "function",
+      "source_file": "src/model.rs",
+      "line": 40
+    },
+    {
+      "id": "model::fn::def_motion_blur",
+      "label": "def_motion_blur",
+      "kind": "function",
+      "source_file": "src/model.rs",
+      "line": 41
+    },
+    {
+      "id": "model::CameraKeyframe",
+      "label": "CameraKeyframe",
+      "kind": "struct",
+      "source_file": "src/model.rs",
+      "line": 45
+    },
+    {
+      "id": "model::fn::default",
+      "label": "default",
+      "kind": "function",
+      "source_file": "src/model.rs",
+      "line": 62
+    },
+    {
+      "id": "model::CameraTrack",
+      "label": "CameraTrack",
+      "kind": "struct",
+      "source_file": "src/model.rs",
+      "line": 69
+    },
+    {
+      "id": "model::fn::default",
+      "label": "default",
+      "kind": "function",
+      "source_file": "src/model.rs",
+      "line": 83
+    },
+    {
+      "id": "model::EvalCamera",
+      "label": "EvalCamera",
+      "kind": "struct",
+      "source_file": "src/model.rs",
+      "line": 95
+    },
+    {
+      "id": "model::fn::default",
+      "label": "default",
+      "kind": "function",
+      "source_file": "src/model.rs",
+      "line": 111
+    },
+    {
+      "id": "model::fn::default",
+      "label": "default",
+      "kind": "function",
+      "source_file": "src/model.rs",
+      "line": 130
+    },
+    {
+      "id": "model::MediaItem",
+      "label": "MediaItem",
+      "kind": "struct",
+      "source_file": "src/model.rs",
+      "line": 137
+    },
+    {
+      "id": "model::fn::def_video_kind",
+      "label": "def_video_kind",
+      "kind": "function",
+      "source_file": "src/model.rs",
+      "line": 151
+    },
+    {
+      "id": "model::Keyframe",
+      "label": "Keyframe",
+      "kind": "struct",
+      "source_file": "src/model.rs",
+      "line": 155
+    },
+    {
+      "id": "model::VideoClip",
+      "label": "VideoClip",
+      "kind": "struct",
+      "source_file": "src/model.rs",
+      "line": 176
+    },
+    {
+      "id": "model::AudioClip",
+      "label": "AudioClip",
+      "kind": "struct",
+      "source_file": "src/model.rs",
+      "line": 231
+    },
+    {
+      "id": "model::LyricToken",
+      "label": "LyricToken",
+      "kind": "struct",
+      "source_file": "src/model.rs",
+      "line": 256
+    },
+    {
+      "id": "model::StackedAccent",
+      "label": "StackedAccent",
+      "kind": "struct",
+      "source_file": "src/model.rs",
+      "line": 295
+    },
+    {
+      "id": "model::LyricCue",
+      "label": "LyricCue",
+      "kind": "struct",
+      "source_file": "src/model.rs",
+      "line": 320
+    },
+    {
+      "id": "model::Project",
+      "label": "Project",
+      "kind": "struct",
+      "source_file": "src/model.rs",
+      "line": 386
+    },
+    {
+      "id": "model::fn::default",
+      "label": "default",
+      "kind": "function",
+      "source_file": "src/model.rs",
+      "line": 408
+    },
+    {
+      "id": "model::TrackKind",
+      "label": "TrackKind",
+      "kind": "enum",
+      "source_file": "src/model.rs",
+      "line": 425
+    },
+    {
+      "id": "model::Selection",
+      "label": "Selection",
+      "kind": "struct",
+      "source_file": "src/model.rs",
+      "line": 432
+    },
+    {
+      "id": "model::EvalTransform",
+      "label": "EvalTransform",
+      "kind": "struct",
+      "source_file": "src/model.rs",
+      "line": 438
+    },
+    {
+      "id": "model::fn::default",
+      "label": "default",
+      "kind": "function",
+      "source_file": "src/model.rs",
+      "line": 448
+    },
+    {
+      "id": "model::AnimEval",
+      "label": "AnimEval",
+      "kind": "struct",
+      "source_file": "src/model.rs",
+      "line": 454
+    },
+    {
+      "id": "model::fn::uid",
+      "label": "uid",
+      "kind": "function",
+      "source_file": "src/model.rs",
+      "line": 465
+    },
+    {
+      "id": "model::fn::clamp_f64",
+      "label": "clamp_f64",
+      "kind": "function",
+      "source_file": "src/model.rs",
+      "line": 474
+    },
+    {
+      "id": "model::fn::apply_easing",
+      "label": "apply_easing",
+      "kind": "function",
+      "source_file": "src/model.rs",
+      "line": 478
+    },
+    {
+      "id": "model::fn::eval_cubic_bezier",
+      "label": "eval_cubic_bezier",
+      "kind": "function",
+      "source_file": "src/model.rs",
+      "line": 497
+    },
+    {
+      "id": "model::fn::eval_camera_pose",
+      "label": "eval_camera_pose",
+      "kind": "function",
+      "source_file": "src/model.rs",
+      "line": 545
+    },
+    {
+      "id": "model::fn::eval_camera",
+      "label": "eval_camera",
+      "kind": "function",
+      "source_file": "src/model.rs",
+      "line": 575
+    },
+    {
+      "id": "model::fn::upsert_camera_keyframe",
+      "label": "upsert_camera_keyframe",
+      "kind": "function",
+      "source_file": "src/model.rs",
+      "line": 621
+    },
+    {
+      "id": "model::fn::apply_camera_preset",
+      "label": "apply_camera_preset",
+      "kind": "function",
+      "source_file": "src/model.rs",
+      "line": 632
+    },
+    {
+      "id": "model::fn::eval_keyframes",
+      "label": "eval_keyframes",
+      "kind": "function",
+      "source_file": "src/model.rs",
+      "line": 731
+    },
+    {
+      "id": "model::fn::length_minus_one",
+      "label": "length_minus_one",
+      "kind": "function",
+      "source_file": "src/model.rs",
+      "line": 783
+    },
+    {
+      "id": "model::fn::length_minus_one",
+      "label": "length_minus_one",
+      "kind": "function",
+      "source_file": "src/model.rs",
+      "line": 786
+    },
+    {
+      "id": "model::fn::eval_animation",
+      "label": "eval_animation",
+      "kind": "function",
+      "source_file": "src/model.rs",
+      "line": 789
+    },
+    {
+      "id": "model::fn::parse_hex_color",
+      "label": "parse_hex_color",
+      "kind": "function",
+      "source_file": "src/model.rs",
+      "line": 829
+    },
+    {
+      "id": "model::fn::to_hex_color",
+      "label": "to_hex_color",
+      "kind": "function",
+      "source_file": "src/model.rs",
+      "line": 840
+    },
+    {
+      "id": "model::fn::aspect_dims",
+      "label": "aspect_dims",
+      "kind": "function",
+      "source_file": "src/model.rs",
+      "line": 844
+    },
+    {
+      "id": "model::fn::preview_dims",
+      "label": "preview_dims",
+      "kind": "function",
+      "source_file": "src/model.rs",
+      "line": 854
+    },
+    {
+      "id": "model::fn::parse_srt_or_lrc",
+      "label": "parse_srt_or_lrc",
+      "kind": "function",
+      "source_file": "src/model.rs",
+      "line": 863
+    },
+    {
+      "id": "model::fn::parse_srt_ts",
+      "label": "parse_srt_ts",
+      "kind": "function",
+      "source_file": "src/model.rs",
+      "line": 909
+    },
+    {
+      "id": "model::fn::parse_lrc_ts",
+      "label": "parse_lrc_ts",
+      "kind": "function",
+      "source_file": "src/model.rs",
+      "line": 921
+    },
+    {
+      "id": "model::fn::fmt_srt_ts",
+      "label": "fmt_srt_ts",
+      "kind": "function",
+      "source_file": "src/model.rs",
+      "line": 931
+    },
+    {
+      "id": "model::fn::export_srt",
+      "label": "export_srt",
+      "kind": "function",
+      "source_file": "src/model.rs",
+      "line": 941
+    },
+    {
+      "id": "model::fn::make_simple_cue",
+      "label": "make_simple_cue",
+      "kind": "function",
+      "source_file": "src/model.rs",
+      "line": 965
+    },
+    {
+      "id": "model::fn::default_token",
+      "label": "default_token",
+      "kind": "function",
+      "source_file": "src/model.rs",
+      "line": 1008
+    },
+    {
+      "id": "model::ExportProgress",
+      "label": "ExportProgress",
+      "kind": "struct",
+      "source_file": "src/model.rs",
+      "line": 1031
+    },
+    {
+      "id": "model::ProjectStore",
+      "label": "ProjectStore",
+      "kind": "struct",
+      "source_file": "src/model.rs",
+      "line": 1040
+    },
+    {
+      "id": "model::fn::new",
+      "label": "new",
+      "kind": "function",
+      "source_file": "src/model.rs",
+      "line": 1052
+    },
+    {
+      "id": "model::fn::prefs_path",
+      "label": "prefs_path",
+      "kind": "function",
+      "source_file": "src/model.rs",
+      "line": 1070
+    },
+    {
+      "id": "model::fn::read_saved_exports_dir",
+      "label": "read_saved_exports_dir",
+      "kind": "function",
+      "source_file": "src/model.rs",
+      "line": 1074
+    },
+    {
+      "id": "model::fn::save_exports_dir_pref",
+      "label": "save_exports_dir_pref",
+      "kind": "function",
+      "source_file": "src/model.rs",
+      "line": 1088
+    },
+    {
+      "id": "model::fn::load_default_or_latest",
+      "label": "load_default_or_latest",
+      "kind": "function",
+      "source_file": "src/model.rs",
+      "line": 1095
+    },
+    {
+      "id": "model::fn::total_duration",
+      "label": "total_duration",
+      "kind": "function",
+      "source_file": "src/model.rs",
+      "line": 1122
+    },
+    {
+      "id": "model::fn::snapshot_undo",
+      "label": "snapshot_undo",
+      "kind": "function",
+      "source_file": "src/model.rs",
+      "line": 1130
+    },
+    {
+      "id": "model::fn::persist",
+      "label": "persist",
+      "kind": "function",
+      "source_file": "src/model.rs",
+      "line": 1140
+    },
+    {
+      "id": "model::fn::set_toast",
+      "label": "set_toast",
+      "kind": "function",
+      "source_file": "src/model.rs",
+      "line": 1156
+    },
+    {
+      "id": "model::fn::undo",
+      "label": "undo",
+      "kind": "function",
+      "source_file": "src/model.rs",
+      "line": 1161
+    },
+    {
+      "id": "model::fn::redo",
+      "label": "redo",
+      "kind": "function",
+      "source_file": "src/model.rs",
+      "line": 1176
+    },
+    {
+      "id": "model::fn::list_projects",
+      "label": "list_projects",
+      "kind": "function",
+      "source_file": "src/model.rs",
+      "line": 1191
+    },
+    {
+      "id": "model::fn::load_project",
+      "label": "load_project",
+      "kind": "function",
+      "source_file": "src/model.rs",
+      "line": 1206
+    },
+    {
+      "id": "model::fn::split_item",
+      "label": "split_item",
+      "kind": "function",
+      "source_file": "src/model.rs",
+      "line": 1221
+    },
+    {
+      "id": "model::fn::duplicate_item",
+      "label": "duplicate_item",
+      "kind": "function",
+      "source_file": "src/model.rs",
+      "line": 1325
+    },
+    {
+      "id": "model::fn::freeze_frame",
+      "label": "freeze_frame",
+      "kind": "function",
+      "source_file": "src/model.rs",
+      "line": 1362
+    },
+    {
+      "id": "model::fn::extract_audio_from_video",
+      "label": "extract_audio_from_video",
+      "kind": "function",
+      "source_file": "src/model.rs",
+      "line": 1384
+    },
+    {
+      "id": "model::fn::delete_item",
+      "label": "delete_item",
+      "kind": "function",
+      "source_file": "src/model.rs",
+      "line": 1415
+    },
+    {
+      "id": "model::fn::find_existing_path",
+      "label": "find_existing_path",
+      "kind": "function",
+      "source_file": "src/model.rs",
+      "line": 1432
+    },
+    {
+      "id": "model::fn::uid_is_unique_under_rapid_loop_and_srt_import",
+      "label": "uid_is_unique_under_rapid_loop_and_srt_import",
+      "kind": "function",
+      "source_file": "src/model.rs",
+      "line": 1448
+    },
+    {
+      "id": "model::fn::preview_dims_preserves_aspect_ratio_for_all_presets",
+      "label": "preview_dims_preserves_aspect_ratio_for_all_presets",
+      "kind": "function",
+      "source_file": "src/model.rs",
+      "line": 1468
+    },
+    {
+      "id": "model::fn::split_duplicate_delete_and_undo_redo_cycle",
+      "label": "split_duplicate_delete_and_undo_redo_cycle",
+      "kind": "function",
+      "source_file": "src/model.rs",
+      "line": 1482
+    },
+    {
+      "id": "model::fn::cubic_bezier_camera_presets_and_security_checks",
+      "label": "cubic_bezier_camera_presets_and_security_checks",
+      "kind": "function",
+      "source_file": "src/model.rs",
+      "line": 1535
+    },
+    {
+      "id": "mod:ui",
+      "label": "mod ui",
+      "kind": "module",
+      "source_file": "src/ui.rs",
+      "line": 1
+    },
+    {
+      "id": "ui::LeftTab",
+      "label": "LeftTab",
+      "kind": "enum",
+      "source_file": "src/ui.rs",
+      "line": 39
+    },
+    {
+      "id": "ui::MediaSubTab",
+      "label": "MediaSubTab",
+      "kind": "enum",
+      "source_file": "src/ui.rs",
+      "line": 49
+    },
+    {
+      "id": "ui::AudioSubTab",
+      "label": "AudioSubTab",
+      "kind": "enum",
+      "source_file": "src/ui.rs",
+      "line": 56
+    },
+    {
+      "id": "ui::TextSubTab",
+      "label": "TextSubTab",
+      "kind": "enum",
+      "source_file": "src/ui.rs",
+      "line": 63
+    },
+    {
+      "id": "ui::EffectSubTab",
+      "label": "EffectSubTab",
+      "kind": "enum",
+      "source_file": "src/ui.rs",
+      "line": 72
+    },
+    {
+      "id": "ui::TransitionSubTab",
+      "label": "TransitionSubTab",
+      "kind": "enum",
+      "source_file": "src/ui.rs",
+      "line": 78
+    },
+    {
+      "id": "ui::InspTab",
+      "label": "InspTab",
+      "kind": "enum",
+      "source_file": "src/ui.rs",
+      "line": 85
+    },
+    {
+      "id": "ui::Icon",
+      "label": "Icon",
+      "kind": "enum",
+      "source_file": "src/ui.rs",
+      "line": 94
+    },
+    {
+      "id": "ui::LyricStyleClipboard",
+      "label": "LyricStyleClipboard",
+      "kind": "struct",
+      "source_file": "src/ui.rs",
+      "line": 131
+    },
+    {
+      "id": "ui::fn::from_cue",
+      "label": "from_cue",
+      "kind": "function",
+      "source_file": "src/ui.rs",
+      "line": 157
+    },
+    {
+      "id": "ui::fn::apply_to",
+      "label": "apply_to",
+      "kind": "function",
+      "source_file": "src/ui.rs",
+      "line": 185
+    },
+    {
+      "id": "ui::DragMode",
+      "label": "DragMode",
+      "kind": "enum",
+      "source_file": "src/ui.rs",
+      "line": 216
+    },
+    {
+      "id": "ui::RenderKey",
+      "label": "RenderKey",
+      "kind": "struct",
+      "source_file": "src/ui.rs",
+      "line": 268
+    },
+    {
+      "id": "ui::EnglishPreset",
+      "label": "EnglishPreset",
+      "kind": "struct",
+      "source_file": "src/ui.rs",
+      "line": 280
+    },
+    {
+      "id": "ui::VibeCutApp",
+      "label": "VibeCutApp",
+      "kind": "struct",
+      "source_file": "src/ui.rs",
+      "line": 311
+    },
+    {
+      "id": "ui::fn::new",
+      "label": "new",
+      "kind": "function",
+      "source_file": "src/ui.rs",
+      "line": 380
+    },
+    {
+      "id": "ui::fn::toggle_window_fullscreen",
+      "label": "toggle_window_fullscreen",
+      "kind": "function",
+      "source_file": "src/ui.rs",
+      "line": 480
+    },
+    {
+      "id": "ui::fn::toggle_player_fullscreen",
+      "label": "toggle_player_fullscreen",
+      "kind": "function",
+      "source_file": "src/ui.rs",
+      "line": 488
+    },
+    {
+      "id": "ui::fn::set_playing",
+      "label": "set_playing",
+      "kind": "function",
+      "source_file": "src/ui.rs",
+      "line": 504
+    },
+    {
+      "id": "ui::fn::sync_audio_playback",
+      "label": "sync_audio_playback",
+      "kind": "function",
+      "source_file": "src/ui.rs",
+      "line": 514
+    },
+    {
+      "id": "ui::fn::seek_to",
+      "label": "seek_to",
+      "kind": "function",
+      "source_file": "src/ui.rs",
+      "line": 549
+    },
+    {
+      "id": "ui::fn::handle_shortcuts",
+      "label": "handle_shortcuts",
+      "kind": "function",
+      "source_file": "src/ui.rs",
+      "line": 558
+    },
+    {
+      "id": "ui::fn::select_item",
+      "label": "select_item",
+      "kind": "function",
+      "source_file": "src/ui.rs",
+      "line": 605
+    },
+    {
+      "id": "ui::fn::apply_english_preset",
+      "label": "apply_english_preset",
+      "kind": "function",
+      "source_file": "src/ui.rs",
+      "line": 612
+    },
+    {
+      "id": "ui::fn::apply_font_to_selection_or_insert",
+      "label": "apply_font_to_selection_or_insert",
+      "kind": "function",
+      "source_file": "src/ui.rs",
+      "line": 666
+    },
+    {
+      "id": "ui::fn::action_split",
+      "label": "action_split",
+      "kind": "function",
+      "source_file": "src/ui.rs",
+      "line": 697
+    },
+    {
+      "id": "ui::fn::action_duplicate",
+      "label": "action_duplicate",
+      "kind": "function",
+      "source_file": "src/ui.rs",
+      "line": 725
+    },
+    {
+      "id": "ui::fn::action_freeze",
+      "label": "action_freeze",
+      "kind": "function",
+      "source_file": "src/ui.rs",
+      "line": 737
+    },
+    {
+      "id": "ui::fn::action_add_keyframe",
+      "label": "action_add_keyframe",
+      "kind": "function",
+      "source_file": "src/ui.rs",
+      "line": 758
+    },
+    {
+      "id": "ui::fn::action_delete",
+      "label": "action_delete",
+      "kind": "function",
+      "source_file": "src/ui.rs",
+      "line": 787
+    },
+    {
+      "id": "ui::fn::action_toggle_beat_marker",
+      "label": "action_toggle_beat_marker",
+      "kind": "function",
+      "source_file": "src/ui.rs",
+      "line": 794
+    },
+    {
+      "id": "ui::fn::action_auto_detect_beats",
+      "label": "action_auto_detect_beats",
+      "kind": "function",
+      "source_file": "src/ui.rs",
+      "line": 810
+    },
+    {
+      "id": "ui::fn::action_extract_audio",
+      "label": "action_extract_audio",
+      "kind": "function",
+      "source_file": "src/ui.rs",
+      "line": 840
+    },
+    {
+      "id": "ui::fn::action_copy_lyric_style",
+      "label": "action_copy_lyric_style",
+      "kind": "function",
+      "source_file": "src/ui.rs",
+      "line": 848
+    },
+    {
+      "id": "ui::fn::action_paste_lyric_style",
+      "label": "action_paste_lyric_style",
+      "kind": "function",
+      "source_file": "src/ui.rs",
+      "line": 856
+    },
+    {
+      "id": "ui::fn::action_apply_lyric_style_to_all",
+      "label": "action_apply_lyric_style_to_all",
+      "kind": "function",
+      "source_file": "src/ui.rs",
+      "line": 873
+    },
+    {
+      "id": "ui::fn::validate_selection",
+      "label": "validate_selection",
+      "kind": "function",
+      "source_file": "src/ui.rs",
+      "line": 887
+    },
+    {
+      "id": "ui::fn::handle_dropped_files",
+      "label": "handle_dropped_files",
+      "kind": "function",
+      "source_file": "src/ui.rs",
+      "line": 902
+    },
+    {
+      "id": "ui::fn::update_preview_and_thumbs",
+      "label": "update_preview_and_thumbs",
+      "kind": "function",
+      "source_file": "src/ui.rs",
+      "line": 940
+    },
+    {
+      "id": "ui::fn::ui_top_bar",
+      "label": "ui_top_bar",
+      "kind": "function",
+      "source_file": "src/ui.rs",
+      "line": 1061
+    },
+    {
+      "id": "ui::fn::ui_left_browser",
+      "label": "ui_left_browser",
+      "kind": "function",
+      "source_file": "src/ui.rs",
+      "line": 1220
+    },
+    {
+      "id": "ui::fn::active_video_clip_id",
+      "label": "active_video_clip_id",
+      "kind": "function",
+      "source_file": "src/ui.rs",
+      "line": 2069
+    },
+    {
+      "id": "ui::fn::active_video_transition_info",
+      "label": "active_video_transition_info",
+      "kind": "function",
+      "source_file": "src/ui.rs",
+      "line": 2081
+    },
+    {
+      "id": "ui::fn::ui_right_inspector",
+      "label": "ui_right_inspector",
+      "kind": "function",
+      "source_file": "src/ui.rs",
+      "line": 2094
+    },
+    {
+      "id": "ui::fn::ui_timeline",
+      "label": "ui_timeline",
+      "kind": "function",
+      "source_file": "src/ui.rs",
+      "line": 2680
+    },
+    {
+      "id": "ui::HitClip",
+      "label": "HitClip",
+      "kind": "struct",
+      "source_file": "src/ui.rs",
+      "line": 2923
+    },
+    {
+      "id": "ui::fn::process_timeline_drag",
+      "label": "process_timeline_drag",
+      "kind": "function",
+      "source_file": "src/ui.rs",
+      "line": 3229
+    },
+    {
+      "id": "ui::fn::ui_center_player",
+      "label": "ui_center_player",
+      "kind": "function",
+      "source_file": "src/ui.rs",
+      "line": 3311
+    },
+    {
+      "id": "ui::fn::ui_modals",
+      "label": "ui_modals",
+      "kind": "function",
+      "source_file": "src/ui.rs",
+      "line": 3635
+    },
+    {
+      "id": "ui::fn::import_media_dialog",
+      "label": "import_media_dialog",
+      "kind": "function",
+      "source_file": "src/ui.rs",
+      "line": 3974
+    },
+    {
+      "id": "ui::fn::export_srt_dialog",
+      "label": "export_srt_dialog",
+      "kind": "function",
+      "source_file": "src/ui.rs",
+      "line": 3987
+    },
+    {
+      "id": "ui::fn::import_subtitles_dialog",
+      "label": "import_subtitles_dialog",
+      "kind": "function",
+      "source_file": "src/ui.rs",
+      "line": 4008
+    },
+    {
+      "id": "ui::fn::update",
+      "label": "update",
+      "kind": "function",
+      "source_file": "src/ui.rs",
+      "line": 4029
+    },
+    {
+      "id": "ui::fn::pro_slider",
+      "label": "pro_slider",
+      "kind": "function",
+      "source_file": "src/ui.rs",
+      "line": 4079
+    },
+    {
+      "id": "ui::fn::slim_track_slider",
+      "label": "slim_track_slider",
+      "kind": "function",
+      "source_file": "src/ui.rs",
+      "line": 4101
+    },
+    {
+      "id": "ui::fn::primary_cta_btn",
+      "label": "primary_cta_btn",
+      "kind": "function",
+      "source_file": "src/ui.rs",
+      "line": 4134
+    },
+    {
+      "id": "ui::fn::capcut_export_btn",
+      "label": "capcut_export_btn",
+      "kind": "function",
+      "source_file": "src/ui.rs",
+      "line": 4143
+    },
+    {
+      "id": "ui::fn::capcut_tree_item",
+      "label": "capcut_tree_item",
+      "kind": "function",
+      "source_file": "src/ui.rs",
+      "line": 4154
+    },
+    {
+      "id": "ui::fn::play_disc_btn",
+      "label": "play_disc_btn",
+      "kind": "function",
+      "source_file": "src/ui.rs",
+      "line": 4168
+    },
+    {
+      "id": "ui::fn::paint_effect_preview_card",
+      "label": "paint_effect_preview_card",
+      "kind": "function",
+      "source_file": "src/ui.rs",
+      "line": 4181
+    },
+    {
+      "id": "ui::fn::draw_trim_handles",
+      "label": "draw_trim_handles",
+      "kind": "function",
+      "source_file": "src/ui.rs",
+      "line": 4236
+    },
+    {
+      "id": "ui::fn::font_picker_combo",
+      "label": "font_picker_combo",
+      "kind": "function",
+      "source_file": "src/ui.rs",
+      "line": 4243
+    },
+    {
+      "id": "ui::fn::apply_studio_theme",
+      "label": "apply_studio_theme",
+      "kind": "function",
+      "source_file": "src/ui.rs",
+      "line": 4289
+    },
+    {
+      "id": "ui::fn::underline_tab",
+      "label": "underline_tab",
+      "kind": "function",
+      "source_file": "src/ui.rs",
+      "line": 4351
+    },
+    {
+      "id": "ui::fn::hairline_sep",
+      "label": "hairline_sep",
+      "kind": "function",
+      "source_file": "src/ui.rs",
+      "line": 4363
+    },
+    {
+      "id": "ui::fn::v_divider",
+      "label": "v_divider",
+      "kind": "function",
+      "source_file": "src/ui.rs",
+      "line": 4368
+    },
+    {
+      "id": "ui::fn::detail_row",
+      "label": "detail_row",
+      "kind": "function",
+      "source_file": "src/ui.rs",
+      "line": 4373
+    },
+    {
+      "id": "ui::fn::style_toggle",
+      "label": "style_toggle",
+      "kind": "function",
+      "source_file": "src/ui.rs",
+      "line": 4383
+    },
+    {
+      "id": "ui::fn::style_toggle_tip",
+      "label": "style_toggle_tip",
+      "kind": "function",
+      "source_file": "src/ui.rs",
+      "line": 4391
+    },
+    {
+      "id": "ui::fn::split_tip_shortcut",
+      "label": "split_tip_shortcut",
+      "kind": "function",
+      "source_file": "src/ui.rs",
+      "line": 4399
+    },
+    {
+      "id": "ui::fn::paint_tooltip_content",
+      "label": "paint_tooltip_content",
+      "kind": "function",
+      "source_file": "src/ui.rs",
+      "line": 4408
+    },
+    {
+      "id": "ui::fn::attach_tooltip",
+      "label": "attach_tooltip",
+      "kind": "function",
+      "source_file": "src/ui.rs",
+      "line": 4419
+    },
+    {
+      "id": "ui::fn::icon_btn",
+      "label": "icon_btn",
+      "kind": "function",
+      "source_file": "src/ui.rs",
+      "line": 4426
+    },
+    {
+      "id": "ui::fn::draw_capcut_emblem",
+      "label": "draw_capcut_emblem",
+      "kind": "function",
+      "source_file": "src/ui.rs",
+      "line": 4440
+    },
+    {
+      "id": "ui::fn::draw_icon",
+      "label": "draw_icon",
+      "kind": "function",
+      "source_file": "src/ui.rs",
+      "line": 4447
+    },
+    {
+      "id": "ui::fn::clear_black",
+      "label": "clear_black",
+      "kind": "function",
+      "source_file": "src/ui.rs",
+      "line": 4642
+    },
+    {
+      "id": "ui::fn::fmt_tc",
+      "label": "fmt_tc",
+      "kind": "function",
+      "source_file": "src/ui.rs",
+      "line": 4646
+    },
+    {
+      "id": "ui::fn::draw_diamond",
+      "label": "draw_diamond",
+      "kind": "function",
+      "source_file": "src/ui.rs",
+      "line": 4654
+    },
+    {
+      "id": "ui::fn::upsert_kf",
+      "label": "upsert_kf",
+      "kind": "function",
+      "source_file": "src/ui.rs",
+      "line": 4659
+    },
+    {
+      "id": "ui::fn::anim_grid_ui",
+      "label": "anim_grid_ui",
+      "kind": "function",
+      "source_file": "src/ui.rs",
+      "line": 4675
+    },
+    {
+      "id": "ui::fn::keyframe_panel_ui",
+      "label": "keyframe_panel_ui",
+      "kind": "function",
+      "source_file": "src/ui.rs",
+      "line": 4702
+    },
+    {
+      "id": "ui::fn::get_clip_drag_init",
+      "label": "get_clip_drag_init",
+      "kind": "function",
+      "source_file": "src/ui.rs",
+      "line": 4760
+    },
+    {
+      "id": "ui::fn::get_item_duration",
+      "label": "get_item_duration",
+      "kind": "function",
+      "source_file": "src/ui.rs",
+      "line": 4780
+    },
+    {
+      "id": "ui::fn::snap_move",
+      "label": "snap_move",
+      "kind": "function",
+      "source_file": "src/ui.rs",
+      "line": 4788
+    },
+    {
+      "id": "ui::fn::apply_move_and_magnet",
+      "label": "apply_move_and_magnet",
+      "kind": "function",
+      "source_file": "src/ui.rs",
+      "line": 4808
+    },
+    {
+      "id": "ui::fn::pick_target_layer",
+      "label": "pick_target_layer",
+      "kind": "function",
+      "source_file": "src/ui.rs",
+      "line": 4843
+    },
+    {
+      "id": "ui::fn::compact_track_layers",
+      "label": "compact_track_layers",
+      "kind": "function",
+      "source_file": "src/ui.rs",
+      "line": 4859
+    },
+    {
+      "id": "ui::fn::multi_layer_drag_picks_nearest_lane_and_compacts_cleanly",
+      "label": "multi_layer_drag_picks_nearest_lane_and_compacts_cleanly",
+      "kind": "function",
+      "source_file": "src/ui.rs",
+      "line": 4884
+    },
+    {
+      "id": "ui::fn::tooltip_splits_shortcut_badge_cleanly",
+      "label": "tooltip_splits_shortcut_badge_cleanly",
+      "kind": "function",
+      "source_file": "src/ui.rs",
+      "line": 4920
+    }
+  ],
+  "links": [
+    {
+      "source": "mod:fonts",
+      "target": "fonts::FontEntry",
+      "relation": "defines",
+      "confidence": "EXTRACTED"
+    },
+    {
+      "source": "mod:fonts",
+      "target": "fonts::TextEffectInfo",
+      "relation": "defines",
+      "confidence": "EXTRACTED"
+    },
+    {
+      "source": "mod:fonts",
+      "target": "fonts::FontEngine",
+      "relation": "defines",
+      "confidence": "EXTRACTED"
+    },
+    {
+      "source": "mod:fonts",
+      "target": "fonts::fn::new",
+      "relation": "defines",
+      "confidence": "EXTRACTED"
+    },
+    {
+      "source": "mod:fonts",
+      "target": "fonts::fn::load_ui_vietnamese_font_bytes",
+      "relation": "defines",
+      "confidence": "EXTRACTED"
+    },
+    {
+      "source": "mod:fonts",
+      "target": "fonts::fn::load_ui_jp_font_bytes",
+      "relation": "defines",
+      "confidence": "EXTRACTED"
+    },
+    {
+      "source": "mod:fonts",
+      "target": "fonts::fn::font_path",
+      "relation": "defines",
+      "confidence": "EXTRACTED"
+    },
+    {
+      "source": "mod:fonts",
+      "target": "fonts::fn::ensure_loaded",
+      "relation": "defines",
+      "confidence": "EXTRACTED"
+    },
+    {
+      "source": "mod:fonts",
+      "target": "fonts::fn::measure_str",
+      "relation": "defines",
+      "confidence": "EXTRACTED"
+    },
+    {
+      "source": "mod:fonts",
+      "target": "fonts::fn::pick_font_for_char",
+      "relation": "defines",
+      "confidence": "EXTRACTED"
+    },
+    {
+      "source": "mod:fonts",
+      "target": "fonts::fn::render_lyrics_onto",
+      "relation": "defines",
+      "confidence": "EXTRACTED"
+    },
+    {
+      "source": "mod:fonts",
+      "target": "fonts::fn::render_one_cue",
+      "relation": "defines",
+      "confidence": "EXTRACTED"
+    },
+    {
+      "source": "mod:fonts",
+      "target": "fonts::fn::draw_token",
+      "relation": "defines",
+      "confidence": "EXTRACTED"
+    },
+    {
+      "source": "mod:fonts",
+      "target": "fonts::fn::draw_styled_text",
+      "relation": "defines",
+      "confidence": "EXTRACTED"
+    },
+    {
+      "source": "mod:fonts",
+      "target": "fonts::PlacedGlyph",
+      "relation": "defines",
+      "confidence": "EXTRACTED"
+    },
+    {
+      "source": "mod:fonts",
+      "target": "fonts::fn::lerp_rgb",
+      "relation": "defines",
+      "confidence": "EXTRACTED"
+    },
+    {
+      "source": "mod:fonts",
+      "target": "fonts::fn::box_blur_h",
+      "relation": "defines",
+      "confidence": "EXTRACTED"
+    },
+    {
+      "source": "mod:fonts",
+      "target": "fonts::fn::box_blur_v",
+      "relation": "defines",
+      "confidence": "EXTRACTED"
+    },
+    {
+      "source": "mod:fonts",
+      "target": "fonts::fn::dilate_mask",
+      "relation": "defines",
+      "confidence": "EXTRACTED"
+    },
+    {
+      "source": "mod:fonts",
+      "target": "fonts::fn::blit_mask",
+      "relation": "defines",
+      "confidence": "EXTRACTED"
+    },
+    {
+      "source": "mod:fonts",
+      "target": "fonts::fn::blend_pixel",
+      "relation": "defines",
+      "confidence": "EXTRACTED"
+    },
+    {
+      "source": "mod:fonts",
+      "target": "fonts::fn::blur_rgba_alpha",
+      "relation": "defines",
+      "confidence": "EXTRACTED"
+    },
+    {
+      "source": "mod:fonts",
+      "target": "fonts::fn::composite_layer_rotated",
+      "relation": "defines",
+      "confidence": "EXTRACTED"
+    },
+    {
+      "source": "mod:fonts",
+      "target": "fonts::fn::draw_rounded_rect",
+      "relation": "defines",
+      "confidence": "EXTRACTED"
+    },
+    {
+      "source": "mod:fonts",
+      "target": "fonts::fn::english_fonts_and_all_text_effects_render",
+      "relation": "defines",
+      "confidence": "EXTRACTED"
+    },
+    {
+      "source": "mod:fonts",
+      "target": "fonts::fn::lyric_rotation_blur_and_resolution_scaling_render",
+      "relation": "defines",
+      "confidence": "EXTRACTED"
+    },
+    {
+      "source": "mod:main",
+      "target": "main::fn::resolve_paths",
+      "relation": "defines",
+      "confidence": "EXTRACTED"
+    },
+    {
+      "source": "mod:main",
+      "target": "main::fn::find_edge_app_browser",
+      "relation": "defines",
+      "confidence": "EXTRACTED"
+    },
+    {
+      "source": "mod:main",
+      "target": "main::fn::launch_hybrid_app_window",
+      "relation": "defines",
+      "confidence": "EXTRACTED"
+    },
+    {
+      "source": "mod:main",
+      "target": "main::fn::main",
+      "relation": "defines",
+      "confidence": "EXTRACTED"
+    },
+    {
+      "source": "mod:main",
+      "target": "main::fn::build_window_icon",
+      "relation": "defines",
+      "confidence": "EXTRACTED"
+    },
+    {
+      "source": "mod:mcp",
+      "target": "mcp::fn::start_live_ipc_server",
+      "relation": "defines",
+      "confidence": "EXTRACTED"
+    },
+    {
+      "source": "mod:mcp",
+      "target": "mcp::fn::percent_decode",
+      "relation": "defines",
+      "confidence": "EXTRACTED"
+    },
+    {
+      "source": "mod:mcp",
+      "target": "mcp::fn::query_param",
+      "relation": "defines",
+      "confidence": "EXTRACTED"
+    },
+    {
+      "source": "mod:mcp",
+      "target": "mcp::fn::content_type_for_path",
+      "relation": "defines",
+      "confidence": "EXTRACTED"
+    },
+    {
+      "source": "mod:mcp",
+      "target": "mcp::fn::send_text",
+      "relation": "defines",
+      "confidence": "EXTRACTED"
+    },
+    {
+      "source": "mod:mcp",
+      "target": "mcp::fn::send_bytes",
+      "relation": "defines",
+      "confidence": "EXTRACTED"
+    },
+    {
+      "source": "mod:mcp",
+      "target": "mcp::fn::serve_media_range",
+      "relation": "defines",
+      "confidence": "EXTRACTED"
+    },
+    {
+      "source": "mod:mcp",
+      "target": "mcp::fn::serve_http_request",
+      "relation": "defines",
+      "confidence": "EXTRACTED"
+    },
+    {
+      "source": "mod:mcp",
+      "target": "mcp::fn::handle_ipc_request",
+      "relation": "defines",
+      "confidence": "EXTRACTED"
+    },
+    {
+      "source": "mod:mcp",
+      "target": "mcp::fn::handle_action",
+      "relation": "defines",
+      "confidence": "EXTRACTED"
+    },
+    {
+      "source": "mod:mcp",
+      "target": "mcp::fn::run_mcp_stdio",
+      "relation": "defines",
+      "confidence": "EXTRACTED"
+    },
+    {
+      "source": "mod:mcp",
+      "target": "mcp::fn::try_forward_to_live_window",
+      "relation": "defines",
+      "confidence": "EXTRACTED"
+    },
+    {
+      "source": "mod:media",
+      "target": "media::fn::list_available_drives",
+      "relation": "defines",
+      "confidence": "EXTRACTED"
+    },
+    {
+      "source": "mod:media",
+      "target": "media::fn::probe_encoder_works",
+      "relation": "defines",
+      "confidence": "EXTRACTED"
+    },
+    {
+      "source": "mod:media",
+      "target": "media::fn::detect_hw_encoder",
+      "relation": "defines",
+      "confidence": "EXTRACTED"
+    },
+    {
+      "source": "mod:media",
+      "target": "media::fn::build_encoder_args",
+      "relation": "defines",
+      "confidence": "EXTRACTED"
+    },
+    {
+      "source": "mod:media",
+      "target": "media::fn::hidden_cmd",
+      "relation": "defines",
+      "confidence": "EXTRACTED"
+    },
+    {
+      "source": "mod:media",
+      "target": "media::fn::find_winget_ffmpeg_tool",
+      "relation": "defines",
+      "confidence": "EXTRACTED"
+    },
+    {
+      "source": "mod:media",
+      "target": "media::fn::ffmpeg_bin",
+      "relation": "defines",
+      "confidence": "EXTRACTED"
+    },
+    {
+      "source": "mod:media",
+      "target": "media::fn::ffprobe_bin",
+      "relation": "defines",
+      "confidence": "EXTRACTED"
+    },
+    {
+      "source": "mod:media",
+      "target": "media::fn::adb_bin",
+      "relation": "defines",
+      "confidence": "EXTRACTED"
+    },
+    {
+      "source": "mod:media",
+      "target": "media::fn::probe_media",
+      "relation": "defines",
+      "confidence": "EXTRACTED"
+    },
+    {
+      "source": "mod:media",
+      "target": "media::DecodedFrame",
+      "relation": "defines",
+      "confidence": "EXTRACTED"
+    },
+    {
+      "source": "mod:media",
+      "target": "media::DecodeRequest",
+      "relation": "defines",
+      "confidence": "EXTRACTED"
+    },
+    {
+      "source": "mod:media",
+      "target": "media::VideoDecoder",
+      "relation": "defines",
+      "confidence": "EXTRACTED"
+    },
+    {
+      "source": "mod:media",
+      "target": "media::fn::new",
+      "relation": "defines",
+      "confidence": "EXTRACTED"
+    },
+    {
+      "source": "mod:media",
+      "target": "media::fn::request",
+      "relation": "defines",
+      "confidence": "EXTRACTED"
+    },
+    {
+      "source": "mod:media",
+      "target": "media::fn::current_frame",
+      "relation": "defines",
+      "confidence": "EXTRACTED"
+    },
+    {
+      "source": "mod:media",
+      "target": "media::fn::drop",
+      "relation": "defines",
+      "confidence": "EXTRACTED"
+    },
+    {
+      "source": "mod:media",
+      "target": "media::fn::decode_single_frame_rgba",
+      "relation": "defines",
+      "confidence": "EXTRACTED"
+    },
+    {
+      "source": "mod:media",
+      "target": "media::ThumbnailCache",
+      "relation": "defines",
+      "confidence": "EXTRACTED"
+    },
+    {
+      "source": "mod:media",
+      "target": "media::fn::new",
+      "relation": "defines",
+      "confidence": "EXTRACTED"
+    },
+    {
+      "source": "mod:media",
+      "target": "media::fn::request",
+      "relation": "defines",
+      "confidence": "EXTRACTED"
+    },
+    {
+      "source": "mod:media",
+      "target": "media::fn::take_ready",
+      "relation": "defines",
+      "confidence": "EXTRACTED"
+    },
+    {
+      "source": "mod:media",
+      "target": "media::VideoFilterInfo",
+      "relation": "defines",
+      "confidence": "EXTRACTED"
+    },
+    {
+      "source": "mod:media",
+      "target": "media::fn::video_filter_label",
+      "relation": "defines",
+      "confidence": "EXTRACTED"
+    },
+    {
+      "source": "mod:media",
+      "target": "media::fn::apply_color_filter_pixel",
+      "relation": "defines",
+      "confidence": "EXTRACTED"
+    },
+    {
+      "source": "mod:media",
+      "target": "media::fn::box_blur_rgba",
+      "relation": "defines",
+      "confidence": "EXTRACTED"
+    },
+    {
+      "source": "mod:media",
+      "target": "media::fn::apply_video_fx_rgba",
+      "relation": "defines",
+      "confidence": "EXTRACTED"
+    },
+    {
+      "source": "mod:media",
+      "target": "media::fn::apply_video_fx_rgba_opts",
+      "relation": "defines",
+      "confidence": "EXTRACTED"
+    },
+    {
+      "source": "mod:media",
+      "target": "media::AudioEngine",
+      "relation": "defines",
+      "confidence": "EXTRACTED"
+    },
+    {
+      "source": "mod:media",
+      "target": "media::fn::new",
+      "relation": "defines",
+      "confidence": "EXTRACTED"
+    },
+    {
+      "source": "mod:media",
+      "target": "media::fn::ensure_prepared",
+      "relation": "defines",
+      "confidence": "EXTRACTED"
+    },
+    {
+      "source": "mod:media",
+      "target": "media::fn::get_peaks",
+      "relation": "defines",
+      "confidence": "EXTRACTED"
+    },
+    {
+      "source": "mod:media",
+      "target": "media::fn::start_playback",
+      "relation": "defines",
+      "confidence": "EXTRACTED"
+    },
+    {
+      "source": "mod:media",
+      "target": "media::fn::update_volume",
+      "relation": "defines",
+      "confidence": "EXTRACTED"
+    },
+    {
+      "source": "mod:media",
+      "target": "media::fn::current_clip_id",
+      "relation": "defines",
+      "confidence": "EXTRACTED"
+    },
+    {
+      "source": "mod:media",
+      "target": "media::fn::stop",
+      "relation": "defines",
+      "confidence": "EXTRACTED"
+    },
+    {
+      "source": "mod:media",
+      "target": "media::fn::detect_beats",
+      "relation": "defines",
+      "confidence": "EXTRACTED"
+    },
+    {
+      "source": "mod:media",
+      "target": "media::fn::detect_beats_in_pcm",
+      "relation": "defines",
+      "confidence": "EXTRACTED"
+    },
+    {
+      "source": "mod:media",
+      "target": "media::fn::find_wav_data_chunk_file",
+      "relation": "defines",
+      "confidence": "EXTRACTED"
+    },
+    {
+      "source": "mod:media",
+      "target": "media::fn::find_wav_data_chunk_bytes",
+      "relation": "defines",
+      "confidence": "EXTRACTED"
+    },
+    {
+      "source": "mod:media",
+      "target": "media::fn::ensure_cached_wav",
+      "relation": "defines",
+      "confidence": "EXTRACTED"
+    },
+    {
+      "source": "mod:media",
+      "target": "media::fn::detect_beats_from_media",
+      "relation": "defines",
+      "confidence": "EXTRACTED"
+    },
+    {
+      "source": "mod:media",
+      "target": "media::fn::compute_wav_peaks",
+      "relation": "defines",
+      "confidence": "EXTRACTED"
+    },
+    {
+      "source": "mod:media",
+      "target": "media::fn::video_source_time",
+      "relation": "defines",
+      "confidence": "EXTRACTED"
+    },
+    {
+      "source": "mod:media",
+      "target": "media::fn::media_has_audio",
+      "relation": "defines",
+      "confidence": "EXTRACTED"
+    },
+    {
+      "source": "mod:media",
+      "target": "media::fn::mirror_coord",
+      "relation": "defines",
+      "confidence": "EXTRACTED"
+    },
+    {
+      "source": "mod:media",
+      "target": "media::fn::sample_bilinear_rgba",
+      "relation": "defines",
+      "confidence": "EXTRACTED"
+    },
+    {
+      "source": "mod:media",
+      "target": "media::fn::apply_camera_layer_rgba",
+      "relation": "defines",
+      "confidence": "EXTRACTED"
+    },
+    {
+      "source": "mod:media",
+      "target": "media::CamPose",
+      "relation": "defines",
+      "confidence": "EXTRACTED"
+    },
+    {
+      "source": "mod:media",
+      "target": "media::fn::composite_camera_and_lyrics",
+      "relation": "defines",
+      "confidence": "EXTRACTED"
+    },
+    {
+      "source": "mod:media",
+      "target": "media::fn::render_preview_frame_png_bytes",
+      "relation": "defines",
+      "confidence": "EXTRACTED"
+    },
+    {
+      "source": "mod:media",
+      "target": "media::fn::render_preview_frame_png",
+      "relation": "defines",
+      "confidence": "EXTRACTED"
+    },
+    {
+      "source": "mod:media",
+      "target": "media::fn::spawn_export_job",
+      "relation": "defines",
+      "confidence": "EXTRACTED"
+    },
+    {
+      "source": "mod:media",
+      "target": "media::fn::run_native_export",
+      "relation": "defines",
+      "confidence": "EXTRACTED"
+    },
+    {
+      "source": "mod:media",
+      "target": "media::fn::spawn_base_video_pipe",
+      "relation": "defines",
+      "confidence": "EXTRACTED"
+    },
+    {
+      "source": "mod:media",
+      "target": "media::fn::build_base_audio_m4a",
+      "relation": "defines",
+      "confidence": "EXTRACTED"
+    },
+    {
+      "source": "mod:media",
+      "target": "media::PhoneVideo",
+      "relation": "defines",
+      "confidence": "EXTRACTED"
+    },
+    {
+      "source": "mod:media",
+      "target": "media::fn::adb_list_phone_videos",
+      "relation": "defines",
+      "confidence": "EXTRACTED"
+    },
+    {
+      "source": "mod:media",
+      "target": "media::fn::adb_pull_phone_video",
+      "relation": "defines",
+      "confidence": "EXTRACTED"
+    },
+    {
+      "source": "mod:media",
+      "target": "media::fn::spawn_self_update",
+      "relation": "defines",
+      "confidence": "EXTRACTED"
+    },
+    {
+      "source": "mod:media",
+      "target": "media::fn::parses_wav_data_chunk_after_ffmpeg_list_metadata",
+      "relation": "defines",
+      "confidence": "EXTRACTED"
+    },
+    {
+      "source": "mod:media",
+      "target": "media::fn::all_video_filters_transform_pixels_cleanly",
+      "relation": "defines",
+      "confidence": "EXTRACTED"
+    },
+    {
+      "source": "mod:media",
+      "target": "media::fn::rgb_glitch_video_keyframes_and_reverse_time_work",
+      "relation": "defines",
+      "confidence": "EXTRACTED"
+    },
+    {
+      "source": "mod:media",
+      "target": "media::fn::encoder_args_and_drive_listing_work",
+      "relation": "defines",
+      "confidence": "EXTRACTED"
+    },
+    {
+      "source": "mod:media",
+      "target": "media::fn::camera_25d_transform_parallax_and_motion_blur_render_cleanly",
+      "relation": "defines",
+      "confidence": "EXTRACTED"
+    },
+    {
+      "source": "mod:model",
+      "target": "model::ProjectSettings",
+      "relation": "defines",
+      "confidence": "EXTRACTED"
+    },
+    {
+      "source": "mod:model",
+      "target": "model::fn::def_width",
+      "relation": "defines",
+      "confidence": "EXTRACTED"
+    },
+    {
+      "source": "mod:model",
+      "target": "model::fn::def_height",
+      "relation": "defines",
+      "confidence": "EXTRACTED"
+    },
+    {
+      "source": "mod:model",
+      "target": "model::fn::def_fps",
+      "relation": "defines",
+      "confidence": "EXTRACTED"
+    },
+    {
+      "source": "mod:model",
+      "target": "model::fn::def_aspect",
+      "relation": "defines",
+      "confidence": "EXTRACTED"
+    },
+    {
+      "source": "mod:model",
+      "target": "model::fn::def_one_f64",
+      "relation": "defines",
+      "confidence": "EXTRACTED"
+    },
+    {
+      "source": "mod:model",
+      "target": "model::fn::def_filter_intensity",
+      "relation": "defines",
+      "confidence": "EXTRACTED"
+    },
+    {
+      "source": "mod:model",
+      "target": "model::fn::def_true",
+      "relation": "defines",
+      "confidence": "EXTRACTED"
+    },
+    {
+      "source": "mod:model",
+      "target": "model::fn::def_normal",
+      "relation": "defines",
+      "confidence": "EXTRACTED"
+    },
+    {
+      "source": "mod:model",
+      "target": "model::fn::def_none",
+      "relation": "defines",
+      "confidence": "EXTRACTED"
+    },
+    {
+      "source": "mod:model",
+      "target": "model::fn::def_line",
+      "relation": "defines",
+      "confidence": "EXTRACTED"
+    },
+    {
+      "source": "mod:model",
+      "target": "model::fn::def_sans",
+      "relation": "defines",
+      "confidence": "EXTRACTED"
+    },
+    {
+      "source": "mod:model",
+      "target": "model::fn::def_black",
+      "relation": "defines",
+      "confidence": "EXTRACTED"
+    },
+    {
+      "source": "mod:model",
+      "target": "model::fn::def_base_size",
+      "relation": "defines",
+      "confidence": "EXTRACTED"
+    },
+    {
+      "source": "mod:model",
+      "target": "model::fn::def_plate_radius",
+      "relation": "defines",
+      "confidence": "EXTRACTED"
+    },
+    {
+      "source": "mod:model",
+      "target": "model::fn::def_anim_dur",
+      "relation": "defines",
+      "confidence": "EXTRACTED"
+    },
+    {
+      "source": "mod:model",
+      "target": "model::fn::def_editor_mode",
+      "relation": "defines",
+      "confidence": "EXTRACTED"
+    },
+    {
+      "source": "mod:model",
+      "target": "model::fn::def_bezier",
+      "relation": "defines",
+      "confidence": "EXTRACTED"
+    },
+    {
+      "source": "mod:model",
+      "target": "model::fn::def_parallax",
+      "relation": "defines",
+      "confidence": "EXTRACTED"
+    },
+    {
+      "source": "mod:model",
+      "target": "model::fn::def_motion_blur",
+      "relation": "defines",
+      "confidence": "EXTRACTED"
+    },
+    {
+      "source": "mod:model",
+      "target": "model::CameraKeyframe",
+      "relation": "defines",
+      "confidence": "EXTRACTED"
+    },
+    {
+      "source": "mod:model",
+      "target": "model::fn::default",
+      "relation": "defines",
+      "confidence": "EXTRACTED"
+    },
+    {
+      "source": "mod:model",
+      "target": "model::CameraTrack",
+      "relation": "defines",
+      "confidence": "EXTRACTED"
+    },
+    {
+      "source": "mod:model",
+      "target": "model::fn::default",
+      "relation": "defines",
+      "confidence": "EXTRACTED"
+    },
+    {
+      "source": "mod:model",
+      "target": "model::EvalCamera",
+      "relation": "defines",
+      "confidence": "EXTRACTED"
+    },
+    {
+      "source": "mod:model",
+      "target": "model::fn::default",
+      "relation": "defines",
+      "confidence": "EXTRACTED"
+    },
+    {
+      "source": "mod:model",
+      "target": "model::fn::default",
+      "relation": "defines",
+      "confidence": "EXTRACTED"
+    },
+    {
+      "source": "mod:model",
+      "target": "model::MediaItem",
+      "relation": "defines",
+      "confidence": "EXTRACTED"
+    },
+    {
+      "source": "mod:model",
+      "target": "model::fn::def_video_kind",
+      "relation": "defines",
+      "confidence": "EXTRACTED"
+    },
+    {
+      "source": "mod:model",
+      "target": "model::Keyframe",
+      "relation": "defines",
+      "confidence": "EXTRACTED"
+    },
+    {
+      "source": "mod:model",
+      "target": "model::VideoClip",
+      "relation": "defines",
+      "confidence": "EXTRACTED"
+    },
+    {
+      "source": "mod:model",
+      "target": "model::AudioClip",
+      "relation": "defines",
+      "confidence": "EXTRACTED"
+    },
+    {
+      "source": "mod:model",
+      "target": "model::LyricToken",
+      "relation": "defines",
+      "confidence": "EXTRACTED"
+    },
+    {
+      "source": "mod:model",
+      "target": "model::StackedAccent",
+      "relation": "defines",
+      "confidence": "EXTRACTED"
+    },
+    {
+      "source": "mod:model",
+      "target": "model::LyricCue",
+      "relation": "defines",
+      "confidence": "EXTRACTED"
+    },
+    {
+      "source": "mod:model",
+      "target": "model::Project",
+      "relation": "defines",
+      "confidence": "EXTRACTED"
+    },
+    {
+      "source": "mod:model",
+      "target": "model::fn::default",
+      "relation": "defines",
+      "confidence": "EXTRACTED"
+    },
+    {
+      "source": "mod:model",
+      "target": "model::TrackKind",
+      "relation": "defines",
+      "confidence": "EXTRACTED"
+    },
+    {
+      "source": "mod:model",
+      "target": "model::Selection",
+      "relation": "defines",
+      "confidence": "EXTRACTED"
+    },
+    {
+      "source": "mod:model",
+      "target": "model::EvalTransform",
+      "relation": "defines",
+      "confidence": "EXTRACTED"
+    },
+    {
+      "source": "mod:model",
+      "target": "model::fn::default",
+      "relation": "defines",
+      "confidence": "EXTRACTED"
+    },
+    {
+      "source": "mod:model",
+      "target": "model::AnimEval",
+      "relation": "defines",
+      "confidence": "EXTRACTED"
+    },
+    {
+      "source": "mod:model",
+      "target": "model::fn::uid",
+      "relation": "defines",
+      "confidence": "EXTRACTED"
+    },
+    {
+      "source": "mod:model",
+      "target": "model::fn::clamp_f64",
+      "relation": "defines",
+      "confidence": "EXTRACTED"
+    },
+    {
+      "source": "mod:model",
+      "target": "model::fn::apply_easing",
+      "relation": "defines",
+      "confidence": "EXTRACTED"
+    },
+    {
+      "source": "mod:model",
+      "target": "model::fn::eval_cubic_bezier",
+      "relation": "defines",
+      "confidence": "EXTRACTED"
+    },
+    {
+      "source": "mod:model",
+      "target": "model::fn::eval_camera_pose",
+      "relation": "defines",
+      "confidence": "EXTRACTED"
+    },
+    {
+      "source": "mod:model",
+      "target": "model::fn::eval_camera",
+      "relation": "defines",
+      "confidence": "EXTRACTED"
+    },
+    {
+      "source": "mod:model",
+      "target": "model::fn::upsert_camera_keyframe",
+      "relation": "defines",
+      "confidence": "EXTRACTED"
+    },
+    {
+      "source": "mod:model",
+      "target": "model::fn::apply_camera_preset",
+      "relation": "defines",
+      "confidence": "EXTRACTED"
+    },
+    {
+      "source": "mod:model",
+      "target": "model::fn::eval_keyframes",
+      "relation": "defines",
+      "confidence": "EXTRACTED"
+    },
+    {
+      "source": "mod:model",
+      "target": "model::fn::length_minus_one",
+      "relation": "defines",
+      "confidence": "EXTRACTED"
+    },
+    {
+      "source": "mod:model",
+      "target": "model::fn::length_minus_one",
+      "relation": "defines",
+      "confidence": "EXTRACTED"
+    },
+    {
+      "source": "mod:model",
+      "target": "model::fn::eval_animation",
+      "relation": "defines",
+      "confidence": "EXTRACTED"
+    },
+    {
+      "source": "mod:model",
+      "target": "model::fn::parse_hex_color",
+      "relation": "defines",
+      "confidence": "EXTRACTED"
+    },
+    {
+      "source": "mod:model",
+      "target": "model::fn::to_hex_color",
+      "relation": "defines",
+      "confidence": "EXTRACTED"
+    },
+    {
+      "source": "mod:model",
+      "target": "model::fn::aspect_dims",
+      "relation": "defines",
+      "confidence": "EXTRACTED"
+    },
+    {
+      "source": "mod:model",
+      "target": "model::fn::preview_dims",
+      "relation": "defines",
+      "confidence": "EXTRACTED"
+    },
+    {
+      "source": "mod:model",
+      "target": "model::fn::parse_srt_or_lrc",
+      "relation": "defines",
+      "confidence": "EXTRACTED"
+    },
+    {
+      "source": "mod:model",
+      "target": "model::fn::parse_srt_ts",
+      "relation": "defines",
+      "confidence": "EXTRACTED"
+    },
+    {
+      "source": "mod:model",
+      "target": "model::fn::parse_lrc_ts",
+      "relation": "defines",
+      "confidence": "EXTRACTED"
+    },
+    {
+      "source": "mod:model",
+      "target": "model::fn::fmt_srt_ts",
+      "relation": "defines",
+      "confidence": "EXTRACTED"
+    },
+    {
+      "source": "mod:model",
+      "target": "model::fn::export_srt",
+      "relation": "defines",
+      "confidence": "EXTRACTED"
+    },
+    {
+      "source": "mod:model",
+      "target": "model::fn::make_simple_cue",
+      "relation": "defines",
+      "confidence": "EXTRACTED"
+    },
+    {
+      "source": "mod:model",
+      "target": "model::fn::default_token",
+      "relation": "defines",
+      "confidence": "EXTRACTED"
+    },
+    {
+      "source": "mod:model",
+      "target": "model::ExportProgress",
+      "relation": "defines",
+      "confidence": "EXTRACTED"
+    },
+    {
+      "source": "mod:model",
+      "target": "model::ProjectStore",
+      "relation": "defines",
+      "confidence": "EXTRACTED"
+    },
+    {
+      "source": "mod:model",
+      "target": "model::fn::new",
+      "relation": "defines",
+      "confidence": "EXTRACTED"
+    },
+    {
+      "source": "mod:model",
+      "target": "model::fn::prefs_path",
+      "relation": "defines",
+      "confidence": "EXTRACTED"
+    },
+    {
+      "source": "mod:model",
+      "target": "model::fn::read_saved_exports_dir",
+      "relation": "defines",
+      "confidence": "EXTRACTED"
+    },
+    {
+      "source": "mod:model",
+      "target": "model::fn::save_exports_dir_pref",
+      "relation": "defines",
+      "confidence": "EXTRACTED"
+    },
+    {
+      "source": "mod:model",
+      "target": "model::fn::load_default_or_latest",
+      "relation": "defines",
+      "confidence": "EXTRACTED"
+    },
+    {
+      "source": "mod:model",
+      "target": "model::fn::total_duration",
+      "relation": "defines",
+      "confidence": "EXTRACTED"
+    },
+    {
+      "source": "mod:model",
+      "target": "model::fn::snapshot_undo",
+      "relation": "defines",
+      "confidence": "EXTRACTED"
+    },
+    {
+      "source": "mod:model",
+      "target": "model::fn::persist",
+      "relation": "defines",
+      "confidence": "EXTRACTED"
+    },
+    {
+      "source": "mod:model",
+      "target": "model::fn::set_toast",
+      "relation": "defines",
+      "confidence": "EXTRACTED"
+    },
+    {
+      "source": "mod:model",
+      "target": "model::fn::undo",
+      "relation": "defines",
+      "confidence": "EXTRACTED"
+    },
+    {
+      "source": "mod:model",
+      "target": "model::fn::redo",
+      "relation": "defines",
+      "confidence": "EXTRACTED"
+    },
+    {
+      "source": "mod:model",
+      "target": "model::fn::list_projects",
+      "relation": "defines",
+      "confidence": "EXTRACTED"
+    },
+    {
+      "source": "mod:model",
+      "target": "model::fn::load_project",
+      "relation": "defines",
+      "confidence": "EXTRACTED"
+    },
+    {
+      "source": "mod:model",
+      "target": "model::fn::split_item",
+      "relation": "defines",
+      "confidence": "EXTRACTED"
+    },
+    {
+      "source": "mod:model",
+      "target": "model::fn::duplicate_item",
+      "relation": "defines",
+      "confidence": "EXTRACTED"
+    },
+    {
+      "source": "mod:model",
+      "target": "model::fn::freeze_frame",
+      "relation": "defines",
+      "confidence": "EXTRACTED"
+    },
+    {
+      "source": "mod:model",
+      "target": "model::fn::extract_audio_from_video",
+      "relation": "defines",
+      "confidence": "EXTRACTED"
+    },
+    {
+      "source": "mod:model",
+      "target": "model::fn::delete_item",
+      "relation": "defines",
+      "confidence": "EXTRACTED"
+    },
+    {
+      "source": "mod:model",
+      "target": "model::fn::find_existing_path",
+      "relation": "defines",
+      "confidence": "EXTRACTED"
+    },
+    {
+      "source": "mod:model",
+      "target": "model::fn::uid_is_unique_under_rapid_loop_and_srt_import",
+      "relation": "defines",
+      "confidence": "EXTRACTED"
+    },
+    {
+      "source": "mod:model",
+      "target": "model::fn::preview_dims_preserves_aspect_ratio_for_all_presets",
+      "relation": "defines",
+      "confidence": "EXTRACTED"
+    },
+    {
+      "source": "mod:model",
+      "target": "model::fn::split_duplicate_delete_and_undo_redo_cycle",
+      "relation": "defines",
+      "confidence": "EXTRACTED"
+    },
+    {
+      "source": "mod:model",
+      "target": "model::fn::cubic_bezier_camera_presets_and_security_checks",
+      "relation": "defines",
+      "confidence": "EXTRACTED"
+    },
+    {
+      "source": "mod:ui",
+      "target": "ui::LeftTab",
+      "relation": "defines",
+      "confidence": "EXTRACTED"
+    },
+    {
+      "source": "mod:ui",
+      "target": "ui::MediaSubTab",
+      "relation": "defines",
+      "confidence": "EXTRACTED"
+    },
+    {
+      "source": "mod:ui",
+      "target": "ui::AudioSubTab",
+      "relation": "defines",
+      "confidence": "EXTRACTED"
+    },
+    {
+      "source": "mod:ui",
+      "target": "ui::TextSubTab",
+      "relation": "defines",
+      "confidence": "EXTRACTED"
+    },
+    {
+      "source": "mod:ui",
+      "target": "ui::EffectSubTab",
+      "relation": "defines",
+      "confidence": "EXTRACTED"
+    },
+    {
+      "source": "mod:ui",
+      "target": "ui::TransitionSubTab",
+      "relation": "defines",
+      "confidence": "EXTRACTED"
+    },
+    {
+      "source": "mod:ui",
+      "target": "ui::InspTab",
+      "relation": "defines",
+      "confidence": "EXTRACTED"
+    },
+    {
+      "source": "mod:ui",
+      "target": "ui::Icon",
+      "relation": "defines",
+      "confidence": "EXTRACTED"
+    },
+    {
+      "source": "mod:ui",
+      "target": "ui::LyricStyleClipboard",
+      "relation": "defines",
+      "confidence": "EXTRACTED"
+    },
+    {
+      "source": "mod:ui",
+      "target": "ui::fn::from_cue",
+      "relation": "defines",
+      "confidence": "EXTRACTED"
+    },
+    {
+      "source": "mod:ui",
+      "target": "ui::fn::apply_to",
+      "relation": "defines",
+      "confidence": "EXTRACTED"
+    },
+    {
+      "source": "mod:ui",
+      "target": "ui::DragMode",
+      "relation": "defines",
+      "confidence": "EXTRACTED"
+    },
+    {
+      "source": "mod:ui",
+      "target": "ui::RenderKey",
+      "relation": "defines",
+      "confidence": "EXTRACTED"
+    },
+    {
+      "source": "mod:ui",
+      "target": "ui::EnglishPreset",
+      "relation": "defines",
+      "confidence": "EXTRACTED"
+    },
+    {
+      "source": "mod:ui",
+      "target": "ui::VibeCutApp",
+      "relation": "defines",
+      "confidence": "EXTRACTED"
+    },
+    {
+      "source": "mod:ui",
+      "target": "ui::fn::new",
+      "relation": "defines",
+      "confidence": "EXTRACTED"
+    },
+    {
+      "source": "mod:ui",
+      "target": "ui::fn::toggle_window_fullscreen",
+      "relation": "defines",
+      "confidence": "EXTRACTED"
+    },
+    {
+      "source": "mod:ui",
+      "target": "ui::fn::toggle_player_fullscreen",
+      "relation": "defines",
+      "confidence": "EXTRACTED"
+    },
+    {
+      "source": "mod:ui",
+      "target": "ui::fn::set_playing",
+      "relation": "defines",
+      "confidence": "EXTRACTED"
+    },
+    {
+      "source": "mod:ui",
+      "target": "ui::fn::sync_audio_playback",
+      "relation": "defines",
+      "confidence": "EXTRACTED"
+    },
+    {
+      "source": "mod:ui",
+      "target": "ui::fn::seek_to",
+      "relation": "defines",
+      "confidence": "EXTRACTED"
+    },
+    {
+      "source": "mod:ui",
+      "target": "ui::fn::handle_shortcuts",
+      "relation": "defines",
+      "confidence": "EXTRACTED"
+    },
+    {
+      "source": "mod:ui",
+      "target": "ui::fn::select_item",
+      "relation": "defines",
+      "confidence": "EXTRACTED"
+    },
+    {
+      "source": "mod:ui",
+      "target": "ui::fn::apply_english_preset",
+      "relation": "defines",
+      "confidence": "EXTRACTED"
+    },
+    {
+      "source": "mod:ui",
+      "target": "ui::fn::apply_font_to_selection_or_insert",
+      "relation": "defines",
+      "confidence": "EXTRACTED"
+    },
+    {
+      "source": "mod:ui",
+      "target": "ui::fn::action_split",
+      "relation": "defines",
+      "confidence": "EXTRACTED"
+    },
+    {
+      "source": "mod:ui",
+      "target": "ui::fn::action_duplicate",
+      "relation": "defines",
+      "confidence": "EXTRACTED"
+    },
+    {
+      "source": "mod:ui",
+      "target": "ui::fn::action_freeze",
+      "relation": "defines",
+      "confidence": "EXTRACTED"
+    },
+    {
+      "source": "mod:ui",
+      "target": "ui::fn::action_add_keyframe",
+      "relation": "defines",
+      "confidence": "EXTRACTED"
+    },
+    {
+      "source": "mod:ui",
+      "target": "ui::fn::action_delete",
+      "relation": "defines",
+      "confidence": "EXTRACTED"
+    },
+    {
+      "source": "mod:ui",
+      "target": "ui::fn::action_toggle_beat_marker",
+      "relation": "defines",
+      "confidence": "EXTRACTED"
+    },
+    {
+      "source": "mod:ui",
+      "target": "ui::fn::action_auto_detect_beats",
+      "relation": "defines",
+      "confidence": "EXTRACTED"
+    },
+    {
+      "source": "mod:ui",
+      "target": "ui::fn::action_extract_audio",
+      "relation": "defines",
+      "confidence": "EXTRACTED"
+    },
+    {
+      "source": "mod:ui",
+      "target": "ui::fn::action_copy_lyric_style",
+      "relation": "defines",
+      "confidence": "EXTRACTED"
+    },
+    {
+      "source": "mod:ui",
+      "target": "ui::fn::action_paste_lyric_style",
+      "relation": "defines",
+      "confidence": "EXTRACTED"
+    },
+    {
+      "source": "mod:ui",
+      "target": "ui::fn::action_apply_lyric_style_to_all",
+      "relation": "defines",
+      "confidence": "EXTRACTED"
+    },
+    {
+      "source": "mod:ui",
+      "target": "ui::fn::validate_selection",
+      "relation": "defines",
+      "confidence": "EXTRACTED"
+    },
+    {
+      "source": "mod:ui",
+      "target": "ui::fn::handle_dropped_files",
+      "relation": "defines",
+      "confidence": "EXTRACTED"
+    },
+    {
+      "source": "mod:ui",
+      "target": "ui::fn::update_preview_and_thumbs",
+      "relation": "defines",
+      "confidence": "EXTRACTED"
+    },
+    {
+      "source": "mod:ui",
+      "target": "ui::fn::ui_top_bar",
+      "relation": "defines",
+      "confidence": "EXTRACTED"
+    },
+    {
+      "source": "mod:ui",
+      "target": "ui::fn::ui_left_browser",
+      "relation": "defines",
+      "confidence": "EXTRACTED"
+    },
+    {
+      "source": "mod:ui",
+      "target": "ui::fn::active_video_clip_id",
+      "relation": "defines",
+      "confidence": "EXTRACTED"
+    },
+    {
+      "source": "mod:ui",
+      "target": "ui::fn::active_video_transition_info",
+      "relation": "defines",
+      "confidence": "EXTRACTED"
+    },
+    {
+      "source": "mod:ui",
+      "target": "ui::fn::ui_right_inspector",
+      "relation": "defines",
+      "confidence": "EXTRACTED"
+    },
+    {
+      "source": "mod:ui",
+      "target": "ui::fn::ui_timeline",
+      "relation": "defines",
+      "confidence": "EXTRACTED"
+    },
+    {
+      "source": "mod:ui",
+      "target": "ui::HitClip",
+      "relation": "defines",
+      "confidence": "EXTRACTED"
+    },
+    {
+      "source": "mod:ui",
+      "target": "ui::fn::process_timeline_drag",
+      "relation": "defines",
+      "confidence": "EXTRACTED"
+    },
+    {
+      "source": "mod:ui",
+      "target": "ui::fn::ui_center_player",
+      "relation": "defines",
+      "confidence": "EXTRACTED"
+    },
+    {
+      "source": "mod:ui",
+      "target": "ui::fn::ui_modals",
+      "relation": "defines",
+      "confidence": "EXTRACTED"
+    },
+    {
+      "source": "mod:ui",
+      "target": "ui::fn::import_media_dialog",
+      "relation": "defines",
+      "confidence": "EXTRACTED"
+    },
+    {
+      "source": "mod:ui",
+      "target": "ui::fn::export_srt_dialog",
+      "relation": "defines",
+      "confidence": "EXTRACTED"
+    },
+    {
+      "source": "mod:ui",
+      "target": "ui::fn::import_subtitles_dialog",
+      "relation": "defines",
+      "confidence": "EXTRACTED"
+    },
+    {
+      "source": "mod:ui",
+      "target": "ui::fn::update",
+      "relation": "defines",
+      "confidence": "EXTRACTED"
+    },
+    {
+      "source": "mod:ui",
+      "target": "ui::fn::pro_slider",
+      "relation": "defines",
+      "confidence": "EXTRACTED"
+    },
+    {
+      "source": "mod:ui",
+      "target": "ui::fn::slim_track_slider",
+      "relation": "defines",
+      "confidence": "EXTRACTED"
+    },
+    {
+      "source": "mod:ui",
+      "target": "ui::fn::primary_cta_btn",
+      "relation": "defines",
+      "confidence": "EXTRACTED"
+    },
+    {
+      "source": "mod:ui",
+      "target": "ui::fn::capcut_export_btn",
+      "relation": "defines",
+      "confidence": "EXTRACTED"
+    },
+    {
+      "source": "mod:ui",
+      "target": "ui::fn::capcut_tree_item",
+      "relation": "defines",
+      "confidence": "EXTRACTED"
+    },
+    {
+      "source": "mod:ui",
+      "target": "ui::fn::play_disc_btn",
+      "relation": "defines",
+      "confidence": "EXTRACTED"
+    },
+    {
+      "source": "mod:ui",
+      "target": "ui::fn::paint_effect_preview_card",
+      "relation": "defines",
+      "confidence": "EXTRACTED"
+    },
+    {
+      "source": "mod:ui",
+      "target": "ui::fn::draw_trim_handles",
+      "relation": "defines",
+      "confidence": "EXTRACTED"
+    },
+    {
+      "source": "mod:ui",
+      "target": "ui::fn::font_picker_combo",
+      "relation": "defines",
+      "confidence": "EXTRACTED"
+    },
+    {
+      "source": "mod:ui",
+      "target": "ui::fn::apply_studio_theme",
+      "relation": "defines",
+      "confidence": "EXTRACTED"
+    },
+    {
+      "source": "mod:ui",
+      "target": "ui::fn::underline_tab",
+      "relation": "defines",
+      "confidence": "EXTRACTED"
+    },
+    {
+      "source": "mod:ui",
+      "target": "ui::fn::hairline_sep",
+      "relation": "defines",
+      "confidence": "EXTRACTED"
+    },
+    {
+      "source": "mod:ui",
+      "target": "ui::fn::v_divider",
+      "relation": "defines",
+      "confidence": "EXTRACTED"
+    },
+    {
+      "source": "mod:ui",
+      "target": "ui::fn::detail_row",
+      "relation": "defines",
+      "confidence": "EXTRACTED"
+    },
+    {
+      "source": "mod:ui",
+      "target": "ui::fn::style_toggle",
+      "relation": "defines",
+      "confidence": "EXTRACTED"
+    },
+    {
+      "source": "mod:ui",
+      "target": "ui::fn::style_toggle_tip",
+      "relation": "defines",
+      "confidence": "EXTRACTED"
+    },
+    {
+      "source": "mod:ui",
+      "target": "ui::fn::split_tip_shortcut",
+      "relation": "defines",
+      "confidence": "EXTRACTED"
+    },
+    {
+      "source": "mod:ui",
+      "target": "ui::fn::paint_tooltip_content",
+      "relation": "defines",
+      "confidence": "EXTRACTED"
+    },
+    {
+      "source": "mod:ui",
+      "target": "ui::fn::attach_tooltip",
+      "relation": "defines",
+      "confidence": "EXTRACTED"
+    },
+    {
+      "source": "mod:ui",
+      "target": "ui::fn::icon_btn",
+      "relation": "defines",
+      "confidence": "EXTRACTED"
+    },
+    {
+      "source": "mod:ui",
+      "target": "ui::fn::draw_capcut_emblem",
+      "relation": "defines",
+      "confidence": "EXTRACTED"
+    },
+    {
+      "source": "mod:ui",
+      "target": "ui::fn::draw_icon",
+      "relation": "defines",
+      "confidence": "EXTRACTED"
+    },
+    {
+      "source": "mod:ui",
+      "target": "ui::fn::clear_black",
+      "relation": "defines",
+      "confidence": "EXTRACTED"
+    },
+    {
+      "source": "mod:ui",
+      "target": "ui::fn::fmt_tc",
+      "relation": "defines",
+      "confidence": "EXTRACTED"
+    },
+    {
+      "source": "mod:ui",
+      "target": "ui::fn::draw_diamond",
+      "relation": "defines",
+      "confidence": "EXTRACTED"
+    },
+    {
+      "source": "mod:ui",
+      "target": "ui::fn::upsert_kf",
+      "relation": "defines",
+      "confidence": "EXTRACTED"
+    },
+    {
+      "source": "mod:ui",
+      "target": "ui::fn::anim_grid_ui",
+      "relation": "defines",
+      "confidence": "EXTRACTED"
+    },
+    {
+      "source": "mod:ui",
+      "target": "ui::fn::keyframe_panel_ui",
+      "relation": "defines",
+      "confidence": "EXTRACTED"
+    },
+    {
+      "source": "mod:ui",
+      "target": "ui::fn::get_clip_drag_init",
+      "relation": "defines",
+      "confidence": "EXTRACTED"
+    },
+    {
+      "source": "mod:ui",
+      "target": "ui::fn::get_item_duration",
+      "relation": "defines",
+      "confidence": "EXTRACTED"
+    },
+    {
+      "source": "mod:ui",
+      "target": "ui::fn::snap_move",
+      "relation": "defines",
+      "confidence": "EXTRACTED"
+    },
+    {
+      "source": "mod:ui",
+      "target": "ui::fn::apply_move_and_magnet",
+      "relation": "defines",
+      "confidence": "EXTRACTED"
+    },
+    {
+      "source": "mod:ui",
+      "target": "ui::fn::pick_target_layer",
+      "relation": "defines",
+      "confidence": "EXTRACTED"
+    },
+    {
+      "source": "mod:ui",
+      "target": "ui::fn::compact_track_layers",
+      "relation": "defines",
+      "confidence": "EXTRACTED"
+    },
+    {
+      "source": "mod:ui",
+      "target": "ui::fn::multi_layer_drag_picks_nearest_lane_and_compacts_cleanly",
+      "relation": "defines",
+      "confidence": "EXTRACTED"
+    },
+    {
+      "source": "mod:ui",
+      "target": "ui::fn::tooltip_splits_shortcut_badge_cleanly",
+      "relation": "defines",
+      "confidence": "EXTRACTED"
+    },
+    {
+      "source": "mod:fonts",
+      "target": "main::fn::main",
+      "relation": "references",
+      "confidence": "EXTRACTED"
+    },
+    {
+      "source": "mod:fonts",
+      "target": "media::fn::drop",
+      "relation": "references",
+      "confidence": "EXTRACTED"
+    },
+    {
+      "source": "mod:fonts",
+      "target": "model::fn::default",
+      "relation": "references",
+      "confidence": "EXTRACTED"
+    },
+    {
+      "source": "mod:fonts",
+      "target": "model::Keyframe",
+      "relation": "references",
+      "confidence": "EXTRACTED"
+    },
+    {
+      "source": "mod:fonts",
+      "target": "model::LyricToken",
+      "relation": "references",
+      "confidence": "EXTRACTED"
+    },
+    {
+      "source": "mod:fonts",
+      "target": "model::LyricCue",
+      "relation": "references",
+      "confidence": "EXTRACTED"
+    },
+    {
+      "source": "mod:fonts",
+      "target": "model::fn::clamp_f64",
+      "relation": "references",
+      "confidence": "EXTRACTED"
+    },
+    {
+      "source": "mod:fonts",
+      "target": "model::fn::apply_easing",
+      "relation": "references",
+      "confidence": "EXTRACTED"
+    },
+    {
+      "source": "mod:fonts",
+      "target": "model::fn::eval_keyframes",
+      "relation": "references",
+      "confidence": "EXTRACTED"
+    },
+    {
+      "source": "mod:fonts",
+      "target": "model::fn::eval_animation",
+      "relation": "references",
+      "confidence": "EXTRACTED"
+    },
+    {
+      "source": "mod:fonts",
+      "target": "model::fn::parse_hex_color",
+      "relation": "references",
+      "confidence": "EXTRACTED"
+    },
+    {
+      "source": "mod:fonts",
+      "target": "model::fn::make_simple_cue",
+      "relation": "references",
+      "confidence": "EXTRACTED"
+    },
+    {
+      "source": "mod:main",
+      "target": "fonts::FontEngine",
+      "relation": "references",
+      "confidence": "EXTRACTED"
+    },
+    {
+      "source": "mod:main",
+      "target": "mcp::fn::start_live_ipc_server",
+      "relation": "references",
+      "confidence": "EXTRACTED"
+    },
+    {
+      "source": "mod:main",
+      "target": "mcp::fn::run_mcp_stdio",
+      "relation": "references",
+      "confidence": "EXTRACTED"
+    },
+    {
+      "source": "mod:main",
+      "target": "media::fn::render_preview_frame_png",
+      "relation": "references",
+      "confidence": "EXTRACTED"
+    },
+    {
+      "source": "mod:main",
+      "target": "model::fn::default",
+      "relation": "references",
+      "confidence": "EXTRACTED"
+    },
+    {
+      "source": "mod:main",
+      "target": "model::ProjectStore",
+      "relation": "references",
+      "confidence": "EXTRACTED"
+    },
+    {
+      "source": "mod:main",
+      "target": "model::fn::find_existing_path",
+      "relation": "references",
+      "confidence": "EXTRACTED"
+    },
+    {
+      "source": "mod:main",
+      "target": "ui::VibeCutApp",
+      "relation": "references",
+      "confidence": "EXTRACTED"
+    },
+    {
+      "source": "mod:mcp",
+      "target": "fonts::FontEntry",
+      "relation": "references",
+      "confidence": "EXTRACTED"
+    },
+    {
+      "source": "mod:mcp",
+      "target": "fonts::FontEngine",
+      "relation": "references",
+      "confidence": "EXTRACTED"
+    },
+    {
+      "source": "mod:mcp",
+      "target": "fonts::fn::font_path",
+      "relation": "references",
+      "confidence": "EXTRACTED"
+    },
+    {
+      "source": "mod:mcp",
+      "target": "media::fn::list_available_drives",
+      "relation": "references",
+      "confidence": "EXTRACTED"
+    },
+    {
+      "source": "mod:mcp",
+      "target": "media::fn::hidden_cmd",
+      "relation": "references",
+      "confidence": "EXTRACTED"
+    },
+    {
+      "source": "mod:mcp",
+      "target": "media::fn::probe_media",
+      "relation": "references",
+      "confidence": "EXTRACTED"
+    },
+    {
+      "source": "mod:mcp",
+      "target": "media::fn::ensure_cached_wav",
+      "relation": "references",
+      "confidence": "EXTRACTED"
+    },
+    {
+      "source": "mod:mcp",
+      "target": "media::fn::detect_beats_from_media",
+      "relation": "references",
+      "confidence": "EXTRACTED"
+    },
+    {
+      "source": "mod:mcp",
+      "target": "media::fn::compute_wav_peaks",
+      "relation": "references",
+      "confidence": "EXTRACTED"
+    },
+    {
+      "source": "mod:mcp",
+      "target": "media::fn::render_preview_frame_png_bytes",
+      "relation": "references",
+      "confidence": "EXTRACTED"
+    },
+    {
+      "source": "mod:mcp",
+      "target": "media::fn::render_preview_frame_png",
+      "relation": "references",
+      "confidence": "EXTRACTED"
+    },
+    {
+      "source": "mod:mcp",
+      "target": "media::fn::spawn_export_job",
+      "relation": "references",
+      "confidence": "EXTRACTED"
+    },
+    {
+      "source": "mod:mcp",
+      "target": "media::fn::adb_list_phone_videos",
+      "relation": "references",
+      "confidence": "EXTRACTED"
+    },
+    {
+      "source": "mod:mcp",
+      "target": "media::fn::adb_pull_phone_video",
+      "relation": "references",
+      "confidence": "EXTRACTED"
+    },
+    {
+      "source": "mod:mcp",
+      "target": "media::fn::spawn_self_update",
+      "relation": "references",
+      "confidence": "EXTRACTED"
+    },
+    {
+      "source": "mod:mcp",
+      "target": "model::ProjectSettings",
+      "relation": "references",
+      "confidence": "EXTRACTED"
+    },
+    {
+      "source": "mod:mcp",
+      "target": "model::CameraKeyframe",
+      "relation": "references",
+      "confidence": "EXTRACTED"
+    },
+    {
+      "source": "mod:mcp",
+      "target": "model::fn::default",
+      "relation": "references",
+      "confidence": "EXTRACTED"
+    },
+    {
+      "source": "mod:mcp",
+      "target": "model::CameraTrack",
+      "relation": "references",
+      "confidence": "EXTRACTED"
+    },
+    {
+      "source": "mod:mcp",
+      "target": "model::Keyframe",
+      "relation": "references",
+      "confidence": "EXTRACTED"
+    },
+    {
+      "source": "mod:mcp",
+      "target": "model::VideoClip",
+      "relation": "references",
+      "confidence": "EXTRACTED"
+    },
+    {
+      "source": "mod:mcp",
+      "target": "model::AudioClip",
+      "relation": "references",
+      "confidence": "EXTRACTED"
+    },
+    {
+      "source": "mod:mcp",
+      "target": "model::LyricCue",
+      "relation": "references",
+      "confidence": "EXTRACTED"
+    },
+    {
+      "source": "mod:mcp",
+      "target": "model::Project",
+      "relation": "references",
+      "confidence": "EXTRACTED"
+    },
+    {
+      "source": "mod:mcp",
+      "target": "model::fn::upsert_camera_keyframe",
+      "relation": "references",
+      "confidence": "EXTRACTED"
+    },
+    {
+      "source": "mod:mcp",
+      "target": "model::fn::apply_camera_preset",
+      "relation": "references",
+      "confidence": "EXTRACTED"
+    },
+    {
+      "source": "mod:mcp",
+      "target": "model::fn::aspect_dims",
+      "relation": "references",
+      "confidence": "EXTRACTED"
+    },
+    {
+      "source": "mod:mcp",
+      "target": "model::fn::parse_srt_or_lrc",
+      "relation": "references",
+      "confidence": "EXTRACTED"
+    },
+    {
+      "source": "mod:mcp",
+      "target": "model::fn::export_srt",
+      "relation": "references",
+      "confidence": "EXTRACTED"
+    },
+    {
+      "source": "mod:mcp",
+      "target": "model::fn::default_token",
+      "relation": "references",
+      "confidence": "EXTRACTED"
+    },
+    {
+      "source": "mod:mcp",
+      "target": "model::ProjectStore",
+      "relation": "references",
+      "confidence": "EXTRACTED"
+    },
+    {
+      "source": "mod:mcp",
+      "target": "model::fn::save_exports_dir_pref",
+      "relation": "references",
+      "confidence": "EXTRACTED"
+    },
+    {
+      "source": "mod:mcp",
+      "target": "model::fn::snapshot_undo",
+      "relation": "references",
+      "confidence": "EXTRACTED"
+    },
+    {
+      "source": "mod:mcp",
+      "target": "model::fn::persist",
+      "relation": "references",
+      "confidence": "EXTRACTED"
+    },
+    {
+      "source": "mod:mcp",
+      "target": "model::fn::set_toast",
+      "relation": "references",
+      "confidence": "EXTRACTED"
+    },
+    {
+      "source": "mod:mcp",
+      "target": "model::fn::undo",
+      "relation": "references",
+      "confidence": "EXTRACTED"
+    },
+    {
+      "source": "mod:mcp",
+      "target": "model::fn::redo",
+      "relation": "references",
+      "confidence": "EXTRACTED"
+    },
+    {
+      "source": "mod:mcp",
+      "target": "model::fn::list_projects",
+      "relation": "references",
+      "confidence": "EXTRACTED"
+    },
+    {
+      "source": "mod:mcp",
+      "target": "model::fn::load_project",
+      "relation": "references",
+      "confidence": "EXTRACTED"
+    },
+    {
+      "source": "mod:mcp",
+      "target": "model::fn::split_item",
+      "relation": "references",
+      "confidence": "EXTRACTED"
+    },
+    {
+      "source": "mod:mcp",
+      "target": "model::fn::duplicate_item",
+      "relation": "references",
+      "confidence": "EXTRACTED"
+    },
+    {
+      "source": "mod:mcp",
+      "target": "model::fn::freeze_frame",
+      "relation": "references",
+      "confidence": "EXTRACTED"
+    },
+    {
+      "source": "mod:mcp",
+      "target": "model::fn::extract_audio_from_video",
+      "relation": "references",
+      "confidence": "EXTRACTED"
+    },
+    {
+      "source": "mod:mcp",
+      "target": "model::fn::delete_item",
+      "relation": "references",
+      "confidence": "EXTRACTED"
+    },
+    {
+      "source": "mod:mcp",
+      "target": "ui::fn::update",
+      "relation": "references",
+      "confidence": "EXTRACTED"
+    },
+    {
+      "source": "mod:media",
+      "target": "fonts::FontEngine",
+      "relation": "references",
+      "confidence": "EXTRACTED"
+    },
+    {
+      "source": "mod:media",
+      "target": "fonts::fn::render_lyrics_onto",
+      "relation": "references",
+      "confidence": "EXTRACTED"
+    },
+    {
+      "source": "mod:media",
+      "target": "model::EvalCamera",
+      "relation": "references",
+      "confidence": "EXTRACTED"
+    },
+    {
+      "source": "mod:media",
+      "target": "model::MediaItem",
+      "relation": "references",
+      "confidence": "EXTRACTED"
+    },
+    {
+      "source": "mod:media",
+      "target": "model::Keyframe",
+      "relation": "references",
+      "confidence": "EXTRACTED"
+    },
+    {
+      "source": "mod:media",
+      "target": "model::VideoClip",
+      "relation": "references",
+      "confidence": "EXTRACTED"
+    },
+    {
+      "source": "mod:media",
+      "target": "model::Project",
+      "relation": "references",
+      "confidence": "EXTRACTED"
+    },
+    {
+      "source": "mod:media",
+      "target": "model::fn::apply_easing",
+      "relation": "references",
+      "confidence": "EXTRACTED"
+    },
+    {
+      "source": "mod:media",
+      "target": "model::fn::eval_camera",
+      "relation": "references",
+      "confidence": "EXTRACTED"
+    },
+    {
+      "source": "mod:media",
+      "target": "model::fn::eval_keyframes",
+      "relation": "references",
+      "confidence": "EXTRACTED"
+    },
+    {
+      "source": "mod:media",
+      "target": "model::fn::preview_dims",
+      "relation": "references",
+      "confidence": "EXTRACTED"
+    },
+    {
+      "source": "mod:media",
+      "target": "model::ExportProgress",
+      "relation": "references",
+      "confidence": "EXTRACTED"
+    },
+    {
+      "source": "mod:media",
+      "target": "model::ProjectStore",
+      "relation": "references",
+      "confidence": "EXTRACTED"
+    },
+    {
+      "source": "mod:media",
+      "target": "model::fn::save_exports_dir_pref",
+      "relation": "references",
+      "confidence": "EXTRACTED"
+    },
+    {
+      "source": "mod:media",
+      "target": "model::fn::set_toast",
+      "relation": "references",
+      "confidence": "EXTRACTED"
+    },
+    {
+      "source": "mod:ui",
+      "target": "fonts::FontEngine",
+      "relation": "references",
+      "confidence": "EXTRACTED"
+    },
+    {
+      "source": "mod:ui",
+      "target": "fonts::fn::load_ui_vietnamese_font_bytes",
+      "relation": "references",
+      "confidence": "EXTRACTED"
+    },
+    {
+      "source": "mod:ui",
+      "target": "fonts::fn::load_ui_jp_font_bytes",
+      "relation": "references",
+      "confidence": "EXTRACTED"
+    },
+    {
+      "source": "mod:ui",
+      "target": "fonts::fn::render_lyrics_onto",
+      "relation": "references",
+      "confidence": "EXTRACTED"
+    },
+    {
+      "source": "mod:ui",
+      "target": "media::fn::list_available_drives",
+      "relation": "references",
+      "confidence": "EXTRACTED"
+    },
+    {
+      "source": "mod:ui",
+      "target": "media::fn::hidden_cmd",
+      "relation": "references",
+      "confidence": "EXTRACTED"
+    },
+    {
+      "source": "mod:ui",
+      "target": "media::fn::probe_media",
+      "relation": "references",
+      "confidence": "EXTRACTED"
+    },
+    {
+      "source": "mod:ui",
+      "target": "media::VideoDecoder",
+      "relation": "references",
+      "confidence": "EXTRACTED"
+    },
+    {
+      "source": "mod:ui",
+      "target": "media::fn::request",
+      "relation": "references",
+      "confidence": "EXTRACTED"
+    },
+    {
+      "source": "mod:ui",
+      "target": "media::fn::current_frame",
+      "relation": "references",
+      "confidence": "EXTRACTED"
+    },
+    {
+      "source": "mod:ui",
+      "target": "media::fn::drop",
+      "relation": "references",
+      "confidence": "EXTRACTED"
+    },
+    {
+      "source": "mod:ui",
+      "target": "media::ThumbnailCache",
+      "relation": "references",
+      "confidence": "EXTRACTED"
+    },
+    {
+      "source": "mod:ui",
+      "target": "media::fn::take_ready",
+      "relation": "references",
+      "confidence": "EXTRACTED"
+    },
+    {
+      "source": "mod:ui",
+      "target": "media::fn::video_filter_label",
+      "relation": "references",
+      "confidence": "EXTRACTED"
+    },
+    {
+      "source": "mod:ui",
+      "target": "media::fn::apply_video_fx_rgba",
+      "relation": "references",
+      "confidence": "EXTRACTED"
+    },
+    {
+      "source": "mod:ui",
+      "target": "media::AudioEngine",
+      "relation": "references",
+      "confidence": "EXTRACTED"
+    },
+    {
+      "source": "mod:ui",
+      "target": "media::fn::ensure_prepared",
+      "relation": "references",
+      "confidence": "EXTRACTED"
+    },
+    {
+      "source": "mod:ui",
+      "target": "media::fn::get_peaks",
+      "relation": "references",
+      "confidence": "EXTRACTED"
+    },
+    {
+      "source": "mod:ui",
+      "target": "media::fn::start_playback",
+      "relation": "references",
+      "confidence": "EXTRACTED"
+    },
+    {
+      "source": "mod:ui",
+      "target": "media::fn::update_volume",
+      "relation": "references",
+      "confidence": "EXTRACTED"
+    },
+    {
+      "source": "mod:ui",
+      "target": "media::fn::current_clip_id",
+      "relation": "references",
+      "confidence": "EXTRACTED"
+    },
+    {
+      "source": "mod:ui",
+      "target": "media::fn::stop",
+      "relation": "references",
+      "confidence": "EXTRACTED"
+    },
+    {
+      "source": "mod:ui",
+      "target": "media::fn::detect_beats",
+      "relation": "references",
+      "confidence": "EXTRACTED"
+    },
+    {
+      "source": "mod:ui",
+      "target": "media::fn::video_source_time",
+      "relation": "references",
+      "confidence": "EXTRACTED"
+    },
+    {
+      "source": "mod:ui",
+      "target": "media::fn::spawn_export_job",
+      "relation": "references",
+      "confidence": "EXTRACTED"
+    },
+    {
+      "source": "mod:ui",
+      "target": "media::PhoneVideo",
+      "relation": "references",
+      "confidence": "EXTRACTED"
+    },
+    {
+      "source": "mod:ui",
+      "target": "media::fn::adb_list_phone_videos",
+      "relation": "references",
+      "confidence": "EXTRACTED"
+    },
+    {
+      "source": "mod:ui",
+      "target": "media::fn::adb_pull_phone_video",
+      "relation": "references",
+      "confidence": "EXTRACTED"
+    },
+    {
+      "source": "mod:ui",
+      "target": "media::fn::spawn_self_update",
+      "relation": "references",
+      "confidence": "EXTRACTED"
+    },
+    {
+      "source": "mod:ui",
+      "target": "model::ProjectSettings",
+      "relation": "references",
+      "confidence": "EXTRACTED"
+    },
+    {
+      "source": "mod:ui",
+      "target": "model::fn::default",
+      "relation": "references",
+      "confidence": "EXTRACTED"
+    },
+    {
+      "source": "mod:ui",
+      "target": "model::Keyframe",
+      "relation": "references",
+      "confidence": "EXTRACTED"
+    },
+    {
+      "source": "mod:ui",
+      "target": "model::VideoClip",
+      "relation": "references",
+      "confidence": "EXTRACTED"
+    },
+    {
+      "source": "mod:ui",
+      "target": "model::AudioClip",
+      "relation": "references",
+      "confidence": "EXTRACTED"
+    },
+    {
+      "source": "mod:ui",
+      "target": "model::LyricCue",
+      "relation": "references",
+      "confidence": "EXTRACTED"
+    },
+    {
+      "source": "mod:ui",
+      "target": "model::Project",
+      "relation": "references",
+      "confidence": "EXTRACTED"
+    },
+    {
+      "source": "mod:ui",
+      "target": "model::TrackKind",
+      "relation": "references",
+      "confidence": "EXTRACTED"
+    },
+    {
+      "source": "mod:ui",
+      "target": "model::Selection",
+      "relation": "references",
+      "confidence": "EXTRACTED"
+    },
+    {
+      "source": "mod:ui",
+      "target": "model::EvalTransform",
+      "relation": "references",
+      "confidence": "EXTRACTED"
+    },
+    {
+      "source": "mod:ui",
+      "target": "model::fn::clamp_f64",
+      "relation": "references",
+      "confidence": "EXTRACTED"
+    },
+    {
+      "source": "mod:ui",
+      "target": "model::fn::eval_keyframes",
+      "relation": "references",
+      "confidence": "EXTRACTED"
+    },
+    {
+      "source": "mod:ui",
+      "target": "model::fn::parse_hex_color",
+      "relation": "references",
+      "confidence": "EXTRACTED"
+    },
+    {
+      "source": "mod:ui",
+      "target": "model::fn::to_hex_color",
+      "relation": "references",
+      "confidence": "EXTRACTED"
+    },
+    {
+      "source": "mod:ui",
+      "target": "model::fn::aspect_dims",
+      "relation": "references",
+      "confidence": "EXTRACTED"
+    },
+    {
+      "source": "mod:ui",
+      "target": "model::fn::preview_dims",
+      "relation": "references",
+      "confidence": "EXTRACTED"
+    },
+    {
+      "source": "mod:ui",
+      "target": "model::fn::parse_srt_or_lrc",
+      "relation": "references",
+      "confidence": "EXTRACTED"
+    },
+    {
+      "source": "mod:ui",
+      "target": "model::fn::export_srt",
+      "relation": "references",
+      "confidence": "EXTRACTED"
+    },
+    {
+      "source": "mod:ui",
+      "target": "model::fn::make_simple_cue",
+      "relation": "references",
+      "confidence": "EXTRACTED"
+    },
+    {
+      "source": "mod:ui",
+      "target": "model::fn::default_token",
+      "relation": "references",
+      "confidence": "EXTRACTED"
+    },
+    {
+      "source": "mod:ui",
+      "target": "model::ProjectStore",
+      "relation": "references",
+      "confidence": "EXTRACTED"
+    },
+    {
+      "source": "mod:ui",
+      "target": "model::fn::total_duration",
+      "relation": "references",
+      "confidence": "EXTRACTED"
+    },
+    {
+      "source": "mod:ui",
+      "target": "model::fn::snapshot_undo",
+      "relation": "references",
+      "confidence": "EXTRACTED"
+    },
+    {
+      "source": "mod:ui",
+      "target": "model::fn::persist",
+      "relation": "references",
+      "confidence": "EXTRACTED"
+    },
+    {
+      "source": "mod:ui",
+      "target": "model::fn::set_toast",
+      "relation": "references",
+      "confidence": "EXTRACTED"
+    },
+    {
+      "source": "mod:ui",
+      "target": "model::fn::undo",
+      "relation": "references",
+      "confidence": "EXTRACTED"
+    },
+    {
+      "source": "mod:ui",
+      "target": "model::fn::redo",
+      "relation": "references",
+      "confidence": "EXTRACTED"
+    },
+    {
+      "source": "mod:ui",
+      "target": "model::fn::list_projects",
+      "relation": "references",
+      "confidence": "EXTRACTED"
+    },
+    {
+      "source": "mod:ui",
+      "target": "model::fn::load_project",
+      "relation": "references",
+      "confidence": "EXTRACTED"
+    },
+    {
+      "source": "mod:ui",
+      "target": "model::fn::split_item",
+      "relation": "references",
+      "confidence": "EXTRACTED"
+    },
+    {
+      "source": "mod:ui",
+      "target": "model::fn::duplicate_item",
+      "relation": "references",
+      "confidence": "EXTRACTED"
+    },
+    {
+      "source": "mod:ui",
+      "target": "model::fn::freeze_frame",
+      "relation": "references",
+      "confidence": "EXTRACTED"
+    },
+    {
+      "source": "mod:ui",
+      "target": "model::fn::extract_audio_from_video",
+      "relation": "references",
+      "confidence": "EXTRACTED"
+    },
+    {
+      "source": "mod:ui",
+      "target": "model::fn::delete_item",
+      "relation": "references",
+      "confidence": "EXTRACTED"
+    }
+  ],
+  "communities": {
+    "src/fonts.rs": [
+      "mod fonts",
+      "FontEntry",
+      "TextEffectInfo",
+      "FontEngine",
+      "new",
+      "load_ui_vietnamese_font_bytes",
+      "load_ui_jp_font_bytes",
+      "font_path",
+      "ensure_loaded",
+      "measure_str",
+      "pick_font_for_char",
+      "render_lyrics_onto",
+      "render_one_cue",
+      "draw_token",
+      "draw_styled_text",
+      "PlacedGlyph",
+      "lerp_rgb",
+      "box_blur_h",
+      "box_blur_v",
+      "dilate_mask",
+      "blit_mask",
+      "blend_pixel",
+      "blur_rgba_alpha",
+      "composite_layer_rotated",
+      "draw_rounded_rect",
+      "english_fonts_and_all_text_effects_render",
+      "lyric_rotation_blur_and_resolution_scaling_render"
+    ],
+    "src/main.rs": [
+      "mod main",
+      "resolve_paths",
+      "find_edge_app_browser",
+      "launch_hybrid_app_window",
+      "main",
+      "build_window_icon"
+    ],
+    "src/mcp.rs": [
+      "mod mcp",
+      "start_live_ipc_server",
+      "percent_decode",
+      "query_param",
+      "content_type_for_path",
+      "send_text",
+      "send_bytes",
+      "serve_media_range",
+      "serve_http_request",
+      "handle_ipc_request",
+      "handle_action",
+      "run_mcp_stdio",
+      "try_forward_to_live_window"
+    ],
+    "src/media.rs": [
+      "mod media",
+      "list_available_drives",
+      "probe_encoder_works",
+      "detect_hw_encoder",
+      "build_encoder_args",
+      "hidden_cmd",
+      "find_winget_ffmpeg_tool",
+      "ffmpeg_bin",
+      "ffprobe_bin",
+      "adb_bin",
+      "probe_media",
+      "DecodedFrame",
+      "DecodeRequest",
+      "VideoDecoder",
+      "new",
+      "request",
+      "current_frame",
+      "drop",
+      "decode_single_frame_rgba",
+      "ThumbnailCache",
+      "new",
+      "request",
+      "take_ready",
+      "VideoFilterInfo",
+      "video_filter_label",
+      "apply_color_filter_pixel",
+      "box_blur_rgba",
+      "apply_video_fx_rgba",
+      "apply_video_fx_rgba_opts",
+      "AudioEngine",
+      "new",
+      "ensure_prepared",
+      "get_peaks",
+      "start_playback",
+      "update_volume",
+      "current_clip_id",
+      "stop",
+      "detect_beats",
+      "detect_beats_in_pcm",
+      "find_wav_data_chunk_file",
+      "find_wav_data_chunk_bytes",
+      "ensure_cached_wav",
+      "detect_beats_from_media",
+      "compute_wav_peaks",
+      "video_source_time",
+      "media_has_audio",
+      "mirror_coord",
+      "sample_bilinear_rgba",
+      "apply_camera_layer_rgba",
+      "CamPose",
+      "composite_camera_and_lyrics",
+      "render_preview_frame_png_bytes",
+      "render_preview_frame_png",
+      "spawn_export_job",
+      "run_native_export",
+      "spawn_base_video_pipe",
+      "build_base_audio_m4a",
+      "PhoneVideo",
+      "adb_list_phone_videos",
+      "adb_pull_phone_video",
+      "spawn_self_update",
+      "parses_wav_data_chunk_after_ffmpeg_list_metadata",
+      "all_video_filters_transform_pixels_cleanly",
+      "rgb_glitch_video_keyframes_and_reverse_time_work",
+      "encoder_args_and_drive_listing_work",
+      "camera_25d_transform_parallax_and_motion_blur_render_cleanly"
+    ],
+    "src/model.rs": [
+      "mod model",
+      "ProjectSettings",
+      "def_width",
+      "def_height",
+      "def_fps",
+      "def_aspect",
+      "def_one_f64",
+      "def_filter_intensity",
+      "def_true",
+      "def_normal",
+      "def_none",
+      "def_line",
+      "def_sans",
+      "def_black",
+      "def_base_size",
+      "def_plate_radius",
+      "def_anim_dur",
+      "def_editor_mode",
+      "def_bezier",
+      "def_parallax",
+      "def_motion_blur",
+      "CameraKeyframe",
+      "default",
+      "CameraTrack",
+      "default",
+      "EvalCamera",
+      "default",
+      "default",
+      "MediaItem",
+      "def_video_kind",
+      "Keyframe",
+      "VideoClip",
+      "AudioClip",
+      "LyricToken",
+      "StackedAccent",
+      "LyricCue",
+      "Project",
+      "default",
+      "TrackKind",
+      "Selection",
+      "EvalTransform",
+      "default",
+      "AnimEval",
+      "uid",
+      "clamp_f64",
+      "apply_easing",
+      "eval_cubic_bezier",
+      "eval_camera_pose",
+      "eval_camera",
+      "upsert_camera_keyframe",
+      "apply_camera_preset",
+      "eval_keyframes",
+      "length_minus_one",
+      "length_minus_one",
+      "eval_animation",
+      "parse_hex_color",
+      "to_hex_color",
+      "aspect_dims",
+      "preview_dims",
+      "parse_srt_or_lrc",
+      "parse_srt_ts",
+      "parse_lrc_ts",
+      "fmt_srt_ts",
+      "export_srt",
+      "make_simple_cue",
+      "default_token",
+      "ExportProgress",
+      "ProjectStore",
+      "new",
+      "prefs_path",
+      "read_saved_exports_dir",
+      "save_exports_dir_pref",
+      "load_default_or_latest",
+      "total_duration",
+      "snapshot_undo",
+      "persist",
+      "set_toast",
+      "undo",
+      "redo",
+      "list_projects",
+      "load_project",
+      "split_item",
+      "duplicate_item",
+      "freeze_frame",
+      "extract_audio_from_video",
+      "delete_item",
+      "find_existing_path",
+      "uid_is_unique_under_rapid_loop_and_srt_import",
+      "preview_dims_preserves_aspect_ratio_for_all_presets",
+      "split_duplicate_delete_and_undo_redo_cycle",
+      "cubic_bezier_camera_presets_and_security_checks"
+    ],
+    "src/ui.rs": [
+      "mod ui",
+      "LeftTab",
+      "MediaSubTab",
+      "AudioSubTab",
+      "TextSubTab",
+      "EffectSubTab",
+      "TransitionSubTab",
+      "InspTab",
+      "Icon",
+      "LyricStyleClipboard",
+      "from_cue",
+      "apply_to",
+      "DragMode",
+      "RenderKey",
+      "EnglishPreset",
+      "VibeCutApp",
+      "new",
+      "toggle_window_fullscreen",
+      "toggle_player_fullscreen",
+      "set_playing",
+      "sync_audio_playback",
+      "seek_to",
+      "handle_shortcuts",
+      "select_item",
+      "apply_english_preset",
+      "apply_font_to_selection_or_insert",
+      "action_split",
+      "action_duplicate",
+      "action_freeze",
+      "action_add_keyframe",
+      "action_delete",
+      "action_toggle_beat_marker",
+      "action_auto_detect_beats",
+      "action_extract_audio",
+      "action_copy_lyric_style",
+      "action_paste_lyric_style",
+      "action_apply_lyric_style_to_all",
+      "validate_selection",
+      "handle_dropped_files",
+      "update_preview_and_thumbs",
+      "ui_top_bar",
+      "ui_left_browser",
+      "active_video_clip_id",
+      "active_video_transition_info",
+      "ui_right_inspector",
+      "ui_timeline",
+      "HitClip",
+      "process_timeline_drag",
+      "ui_center_player",
+      "ui_modals",
+      "import_media_dialog",
+      "export_srt_dialog",
+      "import_subtitles_dialog",
+      "update",
+      "pro_slider",
+      "slim_track_slider",
+      "primary_cta_btn",
+      "capcut_export_btn",
+      "capcut_tree_item",
+      "play_disc_btn",
+      "paint_effect_preview_card",
+      "draw_trim_handles",
+      "font_picker_combo",
+      "apply_studio_theme",
+      "underline_tab",
+      "hairline_sep",
+      "v_divider",
+      "detail_row",
+      "style_toggle",
+      "style_toggle_tip",
+      "split_tip_shortcut",
+      "paint_tooltip_content",
+      "attach_tooltip",
+      "icon_btn",
+      "draw_capcut_emblem",
+      "draw_icon",
+      "clear_black",
+      "fmt_tc",
+      "draw_diamond",
+      "upsert_kf",
+      "anim_grid_ui",
+      "keyframe_panel_ui",
+      "get_clip_drag_init",
+      "get_item_duration",
+      "snap_move",
+      "apply_move_and_magnet",
+      "pick_target_layer",
+      "compact_track_layers",
+      "multi_layer_drag_picks_nearest_lane_and_compacts_cleanly",
+      "tooltip_splits_shortcut_badge_cleanly"
+    ]
+  }
+}
