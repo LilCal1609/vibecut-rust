@@ -555,6 +555,7 @@ pub struct VideoFilterInfo {
     pub category: &'static str,
     pub top_col: [u8; 3],
     pub bot_col: [u8; 3],
+    #[allow(dead_code)]
     pub badge_col: [u8; 3],
 }
 

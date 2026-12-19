@@ -96,6 +96,7 @@ fn main() -> eframe::Result<()> {
             .with_title("VibeCut Studio")
             .with_inner_size([1360.0, 820.0])
             .with_min_inner_size([960.0, 600.0])
+            .with_icon(build_window_icon())
             .with_maximized(true),
         renderer: eframe::Renderer::Wgpu,
         ..Default::default()
@@ -116,4 +117,29 @@ fn main() -> eframe::Result<()> {
             )))
         }),
     )
+}
+
+fn build_window_icon() -> egui::IconData {
+    let sz = 64usize;
+    let mut rgba = vec![0u8; sz * sz * 4];
+    for y in 0..sz {
+        for x in 0..sz {
+            let o = (y * sz + x) * 4;
+            if x >= 4 && x < 60 && y >= 4 && y < 60 {
+                let fx = x as f32;
+                let fy = y as f32;
+                let on_top_bar = (fy - (18.0 + (fx - 18.0) * 0.5)).abs() <= 3.2 && fx >= 18.0 && fx <= 46.0;
+                let on_bot_bar = (fy - (46.0 - (fx - 18.0) * 0.5)).abs() <= 3.2 && fx >= 18.0 && fx <= 46.0;
+                let on_left = (fx - 20.0).abs() <= 2.6 && fy >= 24.0 && fy <= 40.0;
+                if on_top_bar || on_bot_bar {
+                    rgba[o] = 236; rgba[o + 1] = 242; rgba[o + 2] = 248; rgba[o + 3] = 255;
+                } else if on_left {
+                    rgba[o] = 0; rgba[o + 1] = 193; rgba[o + 2] = 205; rgba[o + 3] = 255;
+                } else {
+                    rgba[o] = 18; rgba[o + 1] = 18; rgba[o + 2] = 22; rgba[o + 3] = 255;
+                }
+            }
+        }
+    }
+    egui::IconData { rgba, width: sz as u32, height: sz as u32 }
 }
